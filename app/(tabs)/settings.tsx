@@ -7,12 +7,12 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../contexts/AuthContext";
 import { signOutUser } from "../../services/authService";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 type SettingItem = {
   icon: keyof typeof Ionicons.glyphMap;

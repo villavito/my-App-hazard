@@ -8,7 +8,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -33,6 +32,7 @@ import {
   type ReportPeriodKey,
   summarizeIncidents,
 } from "../../utils/incidentReport";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const ALL_AGENCIES = "All agencies";

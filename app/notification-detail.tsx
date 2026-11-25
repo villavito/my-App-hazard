@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +22,7 @@ import {
   markNotificationRead,
 } from '../services/firestoreService';
 import { refreshUnreadBadges } from '../utils/unreadBadges';
+import { useColorScheme } from '../utils/useColorScheme';
 
 function formatNotificationDate(createdAt?: { toDate: () => Date }) {
   if (!createdAt?.toDate) return 'Unknown date';

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, useColorScheme, View } from 'react-native';
+import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HAS_BACKEND, postToBackend } from '../config/api';
 import { sendResetEmail } from '../services/authService';
@@ -12,6 +12,7 @@ import {
   mobileErrorMessage,
   toE164Mobile,
 } from '../utils/phoneNumber';
+import { useColorScheme } from '../utils/useColorScheme';
 
 type RecoveryMethod = 'email' | 'phone';
 

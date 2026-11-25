@@ -9,7 +9,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -32,6 +31,7 @@ import {
 } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
 import { buildStatusData, buildTrendData } from "../../utils/incidentCharts";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 const TREND_DAYS = 14;
 const USERS_PAGE_SIZE = 20;

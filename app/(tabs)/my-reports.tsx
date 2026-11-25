@@ -9,7 +9,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -18,6 +17,7 @@ import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
 import { useAuth } from "../../contexts/AuthContext";
 import { deleteIncidentReport, getUserIncidents } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 type MyIncident = {
   id: string;
@@ -46,15 +46,17 @@ function getReportStatusColor(status?: string) {
 export default function MyReportsScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [reports, setReports] = useState<MyIncident[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
 
   const fetchReports = useCallback(async () => {
+    // While a browser refresh is still restoring the sign-in, keep the
+    // spinner rather than flashing "no reports yet".
     if (!user) {
-      setLoading(false);
+      if (!authLoading) setLoading(false);
       return;
     }
     const result = await getUserIncidents(user.uid);
@@ -62,7 +64,7 @@ export default function MyReportsScreen() {
       setReports(result.data as MyIncident[]);
     }
     setLoading(false);
-  }, [user]);
+  }, [user, authLoading]);
 
   // A tab stays open in the background, so reload each time it is shown:
   // a report just submitted, or a status an agency just changed, shows up.

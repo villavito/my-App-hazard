@@ -10,7 +10,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -25,6 +24,7 @@ import {
   mobileErrorMessage,
   toE164Mobile,
 } from "../utils/phoneNumber";
+import { useColorScheme } from "../utils/useColorScheme";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MIN_NAME_LENGTH = 2;

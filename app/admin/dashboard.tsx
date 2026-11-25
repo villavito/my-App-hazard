@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -20,6 +19,7 @@ import IncidentTrendChart, {
 import { useAuth } from "../../contexts/AuthContext";
 import { getAllIncidents } from "../../services/firestoreService";
 import { buildStatusData, buildTrendData } from "../../utils/incidentCharts";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 const TREND_DAYS = 14;
 

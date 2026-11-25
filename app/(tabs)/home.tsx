@@ -11,12 +11,12 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../contexts/AuthContext";
 import { showAlert } from "../../utils/crossPlatformAlert";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 // WMO weather codes (https://open-meteo.com/en/docs) collapsed into a small
 // set of icon/label buckets - the API returns a granular code but the widget

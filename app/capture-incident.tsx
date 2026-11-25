@@ -14,7 +14,6 @@ import {
     Text,
     TextInput,
     TouchableOpacity,
-    useColorScheme,
     View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -44,6 +43,7 @@ import {
   saveIncidentVideo,
   videoTooLargeMessage,
 } from "../utils/videoStore";
+import { useColorScheme } from "../utils/useColorScheme";
 
 // Computers have no GPS: their browsers guess the position from the internet
 // connection, which can be kilometers off.

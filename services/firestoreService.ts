@@ -682,15 +682,18 @@ export const getUserNotifications = async (userId: string) => {
       });
 
     // Label older agency messages once, so the Inbox badge's count query
-    // (which filters on `type`) finds them too.
-    notifications
-      .filter((n: any) => !n.type && isAgencyMessage(n))
-      .forEach((n: any) => {
-        n.type = "message";
-        updateDoc(doc(db, "notifications", n.id), { type: "message" }).catch(
-          () => {},
-        );
-      });
+    // (which filters on `type`) finds them too. Waited for, so a badge
+    // recount straight after this sees them in the right tab.
+    await Promise.all(
+      notifications
+        .filter((n: any) => !n.type && isAgencyMessage(n))
+        .map((n: any) => {
+          n.type = "message";
+          return updateDoc(doc(db, "notifications", n.id), {
+            type: "message",
+          }).catch(() => {});
+        }),
+    );
 
     return { success: true, data: notifications };
   } catch (error) {

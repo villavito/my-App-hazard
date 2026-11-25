@@ -11,7 +11,6 @@ import {
   TouchableOpacity,
   type TurboModule,
   TurboModuleRegistry,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -25,6 +24,7 @@ import {
 import { showAlert } from "../utils/crossPlatformAlert";
 import { dashboardRouteFor } from "../utils/dashboardRoute";
 import { isInAppBrowser, openInRealBrowser } from "../utils/inAppBrowser";
+import { useColorScheme } from "../utils/useColorScheme";
 
 let googleSigninConfigured = false;
 

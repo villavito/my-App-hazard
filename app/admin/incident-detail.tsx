@@ -10,7 +10,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -33,6 +32,7 @@ import {
   reportCoordinates,
 } from "../../utils/location";
 import { isStoredVideoUrl } from "../../utils/videoStore";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 
 // A report saved before video upload was restored (or one that never

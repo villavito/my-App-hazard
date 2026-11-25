@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { deleteField, doc, updateDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useColorScheme, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { db } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -13,6 +13,7 @@ import {
   mobileErrorMessage,
   toE164Mobile,
 } from '../utils/phoneNumber';
+import { useColorScheme } from '../utils/useColorScheme';
 
 export default function ProfileScreen() {
   const colorScheme = useColorScheme();

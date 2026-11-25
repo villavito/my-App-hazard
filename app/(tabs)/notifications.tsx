@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +20,7 @@ import {
 } from '../../services/firestoreService';
 import { showAlert } from '../../utils/crossPlatformAlert';
 import { refreshUnreadBadges } from '../../utils/unreadBadges';
+import { useColorScheme } from '../../utils/useColorScheme';
 
 function formatNotificationDate(createdAt?: { toDate: () => Date }) {
   if (!createdAt?.toDate) return 'Unknown date';
@@ -53,6 +53,9 @@ export default function NotificationsScreen() {
       setNotifications(
         (result.data as AppNotification[]).filter((n) => !isAgencyMessage(n)),
       );
+      // Loading files older agency messages under the Inbox, which can
+      // change both tab badges.
+      refreshUnreadBadges();
     }
   }, [user]);
 

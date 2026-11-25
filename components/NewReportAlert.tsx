@@ -6,7 +6,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   Vibration,
   View,
 } from "react-native";
@@ -15,6 +14,7 @@ import {
   subscribeToNewIncidents,
   type NewIncidentAlert,
 } from "../services/firestoreService";
+import { useColorScheme } from "../utils/useColorScheme";
 
 // Pops up over every admin page the moment a report arrives for the admin's
 // agency (every agency for super admins): a card with the report's details,

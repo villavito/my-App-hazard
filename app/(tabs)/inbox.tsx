@@ -8,7 +8,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,6 +26,7 @@ import {
 } from '../../services/firestoreService';
 import { showAlert } from '../../utils/crossPlatformAlert';
 import { refreshUnreadBadges } from '../../utils/unreadBadges';
+import { useColorScheme } from '../../utils/useColorScheme';
 
 type AgencyMessage = {
   id: string;
@@ -60,34 +60,39 @@ export default function InboxScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [messages, setMessages] = useState<AgencyMessage[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const fetchMessages = useCallback(async () => {
-    if (!user) return;
+    // Signed out: nothing to load (but keep the spinner while a browser
+    // refresh is still restoring the sign-in).
+    if (!user) {
+      if (!authLoading) setLoading(false);
+      return;
+    }
     const result = await getUserNotifications(user.uid);
     if (result.success && result.data) {
       setMessages((result.data as AgencyMessage[]).filter(isAgencyMessage));
     }
     setLoading(false);
-  }, [user]);
+    // After loading, which also files older messages under the Inbox.
+    refreshUnreadBadges();
+  }, [user, authLoading]);
 
   // Re-fetch whenever the tab regains focus, so a message an agency sent
   // while the user was elsewhere in the app shows up.
   useFocusEffect(
     useCallback(() => {
       fetchMessages();
-      refreshUnreadBadges();
     }, [fetchMessages]),
   );
 
   const onRefresh = async () => {
     setRefreshing(true);
     await fetchMessages();
-    refreshUnreadBadges();
     setRefreshing(false);
   };
 

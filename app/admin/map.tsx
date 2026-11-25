@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,6 +36,7 @@ import {
   openDirections,
   reportCoordinates,
 } from "../../utils/location";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 type MapIncident = {
   id: string;

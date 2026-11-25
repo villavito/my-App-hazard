@@ -12,12 +12,12 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getAuthInstance } from "../config/firebase";
 import { showAlert } from "../utils/crossPlatformAlert";
+import { useColorScheme } from "../utils/useColorScheme";
 
 export default function ChangePasswordScreen() {
   const colorScheme = useColorScheme();

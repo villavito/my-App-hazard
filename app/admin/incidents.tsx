@@ -13,7 +13,6 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -27,6 +26,7 @@ import {
 import { showAlert } from "../../utils/crossPlatformAlert";
 import { getIncidentVideoUrlCandidates } from "../../utils/incidentVideo";
 import { isStoredVideoUrl } from "../../utils/videoStore";
+import { useColorScheme } from "../../utils/useColorScheme";
 
 const INBOX_AGENCIES = AGENCIES;
 type InboxAgency = Agency;
