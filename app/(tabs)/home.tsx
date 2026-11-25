@@ -296,28 +296,6 @@ export default function HomeScreen() {
       fontWeight: "700",
       color: isDark ? "#fff" : "#000",
     },
-    actionGrid: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 12,
-    },
-    actionCard: {
-      width: "48%",
-      backgroundColor: isDark ? "#1a1a1a" : "#fff",
-      padding: 20,
-      borderRadius: 16,
-      alignItems: "center",
-      boxShadow: "0px 1px 3px rgba(0, 0, 0, 0.1)",
-    },
-    actionIcon: {
-      marginBottom: 10,
-    },
-    actionLabel: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: isDark ? "#fff" : "#000",
-      textAlign: "center",
-    },
   });
 
   return (
@@ -419,34 +397,6 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.section, { marginTop: 20 }]}>
-          <View style={styles.actionGrid}>
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => router.push("/capture-incident")}
-            >
-              <Ionicons
-                name="camera-outline"
-                size={32}
-                color="#007AFF"
-                style={styles.actionIcon}
-              />
-              <Text style={styles.actionLabel}>Report Incident</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.actionCard}
-              onPress={() => router.push("/my-reports")}
-            >
-              <Ionicons
-                name="document-text-outline"
-                size={32}
-                color="#007AFF"
-                style={styles.actionIcon}
-              />
-              <Text style={styles.actionLabel}>My Incident History Report</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

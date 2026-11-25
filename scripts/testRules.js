@@ -19,7 +19,7 @@ const {
 } = require("@firebase/rules-unit-testing");
 const fs = require("fs");
 const path = require("path");
-const { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where, Bytes } =
+const { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, getCountFromServer, collection, query, where, Bytes } =
   require("firebase/firestore");
 
 const results = [];
@@ -420,6 +420,38 @@ async function run() {
   await check(
     "Reporter CAN delete its own video",
     assertSucceeds(deleteDoc(reporterVideo("reporter_200", "chunks", "0"))),
+  );
+
+  // The Inbox and Notifications tab badges: unread counts of the signed-in
+  // user's own notifications (app/(tabs)/_layout.tsx -> getUnreadCounts).
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "notifications", "n-msg"), {
+      userId: "reporter", type: "message", read: false, title: "New message from PNP", message: "hi",
+    });
+    await setDoc(doc(db, "notifications", "n-status"), {
+      userId: "reporter", status: "resolved", read: false, title: "PNP Report Update", message: "done",
+    });
+  });
+  const reporterDb = testEnv.authenticatedContext("reporter").firestore();
+  const unread = (db, uid, ...extra) =>
+    getCountFromServer(query(collection(db, "notifications"),
+      where("userId", "==", uid), where("read", "==", false), ...extra));
+  await check(
+    "Reporter CAN count its own unread notifications",
+    assertSucceeds(unread(reporterDb, "reporter")),
+  );
+  await check(
+    "Reporter CAN count its own unread agency messages",
+    assertSucceeds(unread(reporterDb, "reporter", where("type", "==", "message"))),
+  );
+  await check(
+    "Stranger CANNOT count someone else's notifications",
+    assertFails(unread(stranger, "reporter")),
+  );
+  await check(
+    "Reporter CAN label its own old message as a message",
+    assertSucceeds(updateDoc(doc(reporterDb, "notifications", "n-msg"), { type: "message" })),
   );
 
   await testEnv.cleanup();

@@ -24,6 +24,24 @@ export const AGENCY_COLORS: Record<Agency, string> = {
   REDCROSS: "#a80fa1",
 };
 
+// For showing who sent a message: the agency's full name and colour, with
+// fallbacks for a missing or unknown agency.
+export function agencyName(agency?: string | null) {
+  if (!agency) return "Responding agency";
+  return AGENCY_LABELS[agency as Agency] ?? agency;
+}
+
+export function agencyColor(agency?: string | null) {
+  return AGENCY_COLORS[agency as Agency] ?? "#607D8B";
+}
+
+// A short code that fits in a round badge.
+export function agencyShortName(agency: string) {
+  if (agency === "REDCROSS") return "PRC";
+  if (agency === "Barangay") return "BRGY";
+  return agency;
+}
+
 // How an @admin.com address names its agency: the part before "@" starts with
 // the agency code or its full name, e.g. "ldrrmc01@admin.com" -> LDRRMC,
 // "bureauoffireprotection@admin.com" -> BFP. Keep in sync with

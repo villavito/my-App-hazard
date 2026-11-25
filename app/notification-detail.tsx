@@ -11,11 +11,18 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  agencyColor,
+  agencyName,
+  agencyShortName,
+} from '../constants/agencies';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getNotificationById,
+  isAgencyMessage,
   markNotificationRead,
 } from '../services/firestoreService';
+import { refreshUnreadBadges } from '../utils/unreadBadges';
 
 function formatNotificationDate(createdAt?: { toDate: () => Date }) {
   if (!createdAt?.toDate) return 'Unknown date';
@@ -27,6 +34,9 @@ type AppNotification = {
   title: string;
   message: string;
   status?: string;
+  type?: string;
+  agency?: string | null;
+  incidentCategory?: string | null;
   read: boolean;
   createdAt?: { toDate: () => Date };
 };
@@ -47,7 +57,13 @@ export default function NotificationDetailScreen() {
     if (!id || authLoading) return;
     getNotificationById(id).then((result) => {
       if (result.success && result.data) {
-        setNotification(result.data as AppNotification);
+        const found = result.data as AppNotification;
+        setNotification(found);
+        // Opening an agency message reads it, like an email.
+        if (isAgencyMessage(found) && !found.read) {
+          setNotification({ ...found, read: true });
+          markNotificationRead(found.id).then(refreshUnreadBadges);
+        }
       }
       setLoading(false);
     });
@@ -56,7 +72,7 @@ export default function NotificationDetailScreen() {
   const handleMarkAsRead = () => {
     if (!notification) return;
     setNotification({ ...notification, read: true });
-    markNotificationRead(notification.id);
+    markNotificationRead(notification.id).then(refreshUnreadBadges);
   };
 
   const getStatusStyle = (status?: string) => {
@@ -147,6 +163,56 @@ export default function NotificationDetailScreen() {
       fontSize: 15,
       fontWeight: '600',
     },
+    senderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    avatar: {
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: 14,
+    },
+    avatarText: {
+      color: '#fff',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    senderName: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: isDark ? '#fff' : '#000',
+    },
+    senderMeta: {
+      fontSize: 13,
+      color: isDark ? '#888' : '#999',
+      marginTop: 2,
+    },
+    subjectLabel: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: isDark ? '#999' : '#777',
+      marginBottom: 8,
+    },
+    bubble: {
+      backgroundColor: isDark ? '#1a1a1a' : '#fff',
+      borderRadius: 16,
+      borderTopLeftRadius: 4,
+      padding: 16,
+      marginBottom: 24,
+      boxShadow: '0px 1px 2px rgba(0, 0, 0, 0.08)',
+    },
+    bubbleText: {
+      fontSize: 16,
+      lineHeight: 24,
+      color: isDark ? '#ddd' : '#222',
+    },
+    reportsButton: {
+      backgroundColor: isDark ? '#1a3a5c' : '#E3F2FD',
+    },
     emptyText: {
       fontSize: 16,
       color: isDark ? '#888' : '#999',
@@ -160,7 +226,9 @@ export default function NotificationDetailScreen() {
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={24} color={isDark ? '#fff' : '#333'} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Notification</Text>
+        <Text style={styles.headerTitle}>
+          {notification && isAgencyMessage(notification) ? 'Message' : 'Notification'}
+        </Text>
       </View>
 
       {loading ? (
@@ -172,6 +240,48 @@ export default function NotificationDetailScreen() {
           <Ionicons name="notifications-off-outline" size={48} color={isDark ? '#555' : '#ccc'} />
           <Text style={styles.emptyText}>Notification not found</Text>
         </View>
+      ) : isAgencyMessage(notification) ? (
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.senderRow}>
+            <View style={[styles.avatar, { backgroundColor: agencyColor(notification.agency) }]}>
+              {notification.agency ? (
+                <Text
+                  style={[styles.avatarText, notification.agency.length > 4 && { fontSize: 10 }]}
+                  numberOfLines={1}
+                >
+                  {agencyShortName(notification.agency)}
+                </Text>
+              ) : (
+                <Ionicons name="shield-checkmark-outline" size={24} color="#fff" />
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.senderName}>{agencyName(notification.agency)}</Text>
+              <Text style={styles.senderMeta}>{formatNotificationDate(notification.createdAt)}</Text>
+            </View>
+          </View>
+
+          <Text style={styles.subjectLabel}>
+            {notification.incidentCategory
+              ? `About your ${notification.incidentCategory} report`
+              : 'About your incident report'}
+          </Text>
+          <View style={styles.bubble}>
+            <Text style={styles.bubbleText} selectable>
+              {notification.message}
+            </Text>
+          </View>
+
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={[styles.actionButton, styles.reportsButton]}
+              onPress={() => router.push('/my-reports')}
+            >
+              <Ionicons name="document-text-outline" size={18} color="#2196F3" />
+              <Text style={styles.markReadButtonText}>View my reports</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={[styles.iconContainer, { backgroundColor: getStatusStyle(notification.status).bg }]}>

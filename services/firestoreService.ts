@@ -18,7 +18,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { db } from "../config/firebase";
+import { db, getAuthInstance } from "../config/firebase";
 import { AGENCIES, type Agency } from "../constants/agencies";
 import { deleteIncidentVideo } from "../utils/videoStore";
 
@@ -574,6 +574,9 @@ export const addIncidentComment = async (
       userId: incident.userId,
       incidentId,
       agency: agency ?? null,
+      // Marks it for the Inbox tab, apart from status-update notifications.
+      type: "message",
+      incidentCategory: incident.category ?? null,
       title: agency
         ? `New message from ${agency}`
         : "New message about your report",
@@ -608,21 +611,56 @@ export const getNotificationById = async (notificationId: string) => {
   }
 };
 
-// Whether the user has any unread notification. Counted server-side, so the
-// tab badge (polled while the app is open) costs one read instead of
-// downloading every notification.
-export const hasUnreadNotifications = async (userId: string) => {
+// A message an agency wrote to the reporter (shown in the Inbox tab), as
+// opposed to an automatic status update (shown under Notifications). Messages
+// sent before the `type` field existed have no status and a "New message"
+// title.
+export const isAgencyMessage = (notification: any) =>
+  notification?.type === "message" ||
+  (!notification?.status &&
+    typeof notification?.title === "string" &&
+    notification.title.startsWith("New message"));
+
+// How many unread messages and unread other notifications the user has.
+// Counted server-side, so the tab badges (polled while the app is open) cost
+// two reads instead of downloading every notification.
+export const getUnreadCounts = async (userId: string) => {
+  // While signing out (or switching accounts) Firebase drops the sign-in a
+  // moment before the app notices, and Firestore then refuses the count.
+  // Skip the check instead of logging a scary permission error.
+  if (getAuthInstance().currentUser?.uid !== userId) {
+    return { success: false as const, error: "Not signed in as this user" };
+  }
   try {
-    const snapshot = await getCountFromServer(
-      query(
-        collection(db, "notifications"),
-        where("userId", "==", userId),
-        where("read", "==", false),
+    const [all, messages] = await Promise.all([
+      getCountFromServer(
+        query(
+          collection(db, "notifications"),
+          where("userId", "==", userId),
+          where("read", "==", false),
+        ),
       ),
-    );
-    return { success: true as const, data: snapshot.data().count > 0 };
+      getCountFromServer(
+        query(
+          collection(db, "notifications"),
+          where("userId", "==", userId),
+          where("read", "==", false),
+          where("type", "==", "message"),
+        ),
+      ),
+    ]);
+    const unreadMessages = messages.data().count;
+    return {
+      success: true as const,
+      data: {
+        messages: unreadMessages,
+        notifications: Math.max(0, all.data().count - unreadMessages),
+      },
+    };
   } catch (error) {
-    console.error("Error counting unread notifications:", error);
+    if ((error as { code?: string })?.code !== "permission-denied") {
+      console.error("Error counting unread notifications:", error);
+    }
     return { success: false as const, error };
   }
 };
@@ -636,11 +674,22 @@ export const getUserNotifications = async (userId: string) => {
     const querySnapshot = await getDocs(notificationsQuery);
 
     const notifications = querySnapshot.docs
-      .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
+      .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }) as any)
       .sort((a: any, b: any) => {
         const aTime = a.createdAt?.toDate?.()?.getTime() ?? 0;
         const bTime = b.createdAt?.toDate?.()?.getTime() ?? 0;
         return bTime - aTime;
+      });
+
+    // Label older agency messages once, so the Inbox badge's count query
+    // (which filters on `type`) finds them too.
+    notifications
+      .filter((n: any) => !n.type && isAgencyMessage(n))
+      .forEach((n: any) => {
+        n.type = "message";
+        updateDoc(doc(db, "notifications", n.id), { type: "message" }).catch(
+          () => {},
+        );
       });
 
     return { success: true, data: notifications };
@@ -670,13 +719,22 @@ export const deleteNotification = async (notificationId: string) => {
   }
 };
 
-export const markAllNotificationsRead = async (userId: string) => {
+// `kind` limits it to the Inbox's agency messages or to the other
+// notifications, so each tab's "Mark all as read" leaves the other alone.
+export const markAllNotificationsRead = async (
+  userId: string,
+  kind?: "messages" | "notifications",
+) => {
   try {
     const result = await getUserNotifications(userId);
     if (!result.success || !result.data) {
       return { success: false, error: result.error };
     }
-    const unread = (result.data as any[]).filter((n) => !n.read);
+    const unread = (result.data as any[]).filter(
+      (n) =>
+        !n.read &&
+        (!kind || (kind === "messages") === isAgencyMessage(n)),
+    );
     await Promise.all(
       unread.map((n) =>
         updateDoc(doc(db, "notifications", n.id), { read: true }),

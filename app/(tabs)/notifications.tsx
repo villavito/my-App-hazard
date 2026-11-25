@@ -15,10 +15,12 @@ import { useAuth } from '../../contexts/AuthContext';
 import {
   deleteNotification,
   getUserNotifications,
+  isAgencyMessage,
   markAllNotificationsRead,
   markNotificationRead,
 } from '../../services/firestoreService';
 import { showAlert } from '../../utils/crossPlatformAlert';
+import { refreshUnreadBadges } from '../../utils/unreadBadges';
 
 function formatNotificationDate(createdAt?: { toDate: () => Date }) {
   if (!createdAt?.toDate) return 'Unknown date';
@@ -47,7 +49,10 @@ export default function NotificationsScreen() {
     if (!user) return;
     const result = await getUserNotifications(user.uid);
     if (result.success && result.data) {
-      setNotifications(result.data as AppNotification[]);
+      // Agency messages have their own Inbox tab.
+      setNotifications(
+        (result.data as AppNotification[]).filter((n) => !isAgencyMessage(n)),
+      );
     }
   }, [user]);
 
@@ -71,7 +76,7 @@ export default function NotificationsScreen() {
   const markAllRead = () => {
     if (!user) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    markAllNotificationsRead(user.uid);
+    markAllNotificationsRead(user.uid, 'notifications').then(refreshUnreadBadges);
   };
 
   const openNotification = (id: string) => {
@@ -82,12 +87,12 @@ export default function NotificationsScreen() {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n)),
     );
-    markNotificationRead(id);
+    markNotificationRead(id).then(refreshUnreadBadges);
   };
 
   const removeNotification = (id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-    deleteNotification(id);
+    deleteNotification(id).then(refreshUnreadBadges);
   };
 
   const handleLongPress = (item: AppNotification) => {

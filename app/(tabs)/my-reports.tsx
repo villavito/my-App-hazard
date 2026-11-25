@@ -1,10 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Modal,
+  RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -12,11 +13,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AGENCY_COLORS } from "../constants/agencies";
-import { IncidentVideoPlayer } from "../components/IncidentVideoPlayer";
-import { useAuth } from "../contexts/AuthContext";
-import { deleteIncidentReport, getUserIncidents } from "../services/firestoreService";
-import { showAlert } from "../utils/crossPlatformAlert";
+import { AGENCY_COLORS } from "../../constants/agencies";
+import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
+import { useAuth } from "../../contexts/AuthContext";
+import { deleteIncidentReport, getUserIncidents } from "../../services/firestoreService";
+import { showAlert } from "../../utils/crossPlatformAlert";
 
 type MyIncident = {
   id: string;
@@ -45,24 +46,37 @@ function getReportStatusColor(status?: string) {
 export default function MyReportsScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
-  const router = useRouter();
   const { user } = useAuth();
   const [reports, setReports] = useState<MyIncident[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedVideoUrl, setSelectedVideoUrl] = useState<string | null>(null);
 
-  useEffect(() => {
+  const fetchReports = useCallback(async () => {
     if (!user) {
       setLoading(false);
       return;
     }
-    getUserIncidents(user.uid).then((result) => {
-      if (result.success && result.data) {
-        setReports(result.data as MyIncident[]);
-      }
-      setLoading(false);
-    });
+    const result = await getUserIncidents(user.uid);
+    if (result.success && result.data) {
+      setReports(result.data as MyIncident[]);
+    }
+    setLoading(false);
   }, [user]);
+
+  // A tab stays open in the background, so reload each time it is shown:
+  // a report just submitted, or a status an agency just changed, shows up.
+  useFocusEffect(
+    useCallback(() => {
+      fetchReports();
+    }, [fetchReports]),
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await fetchReports();
+    setRefreshing(false);
+  };
 
   const removeReport = async (id: string) => {
     setReports((prev) => prev.filter((r) => r.id !== id));
@@ -98,20 +112,20 @@ export default function MyReportsScreen() {
       backgroundColor: isDark ? "#000" : "#f5f5f5",
     },
     header: {
-      flexDirection: "row",
-      alignItems: "center",
-      padding: 16,
-      paddingTop: 30,
+      paddingHorizontal: 20,
+      paddingTop: 20,
+      paddingBottom: 12,
       backgroundColor: isDark ? "#1a1a1a" : "#fff",
-      gap: 8,
-    },
-    backButton: {
-      padding: 4,
     },
     headerTitle: {
-      fontSize: 18,
-      fontWeight: "bold",
+      fontSize: 28,
+      fontWeight: "700",
       color: isDark ? "#fff" : "#000",
+    },
+    headerSubtitle: {
+      fontSize: 14,
+      color: isDark ? "#888" : "#666",
+      marginTop: 4,
     },
     listContent: {
       padding: 16,
@@ -263,10 +277,8 @@ export default function MyReportsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={24} color={isDark ? "#fff" : "#333"} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>My Incident History Report</Text>
+        <Text style={styles.headerTitle}>My Reports</Text>
+        <Text style={styles.headerSubtitle}>My Incident History Report</Text>
       </View>
 
       {loading ? (
@@ -280,6 +292,9 @@ export default function MyReportsScreen() {
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#007AFF" />
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Ionicons name="document-text-outline" size={48} color={isDark ? "#555" : "#ccc"} />
