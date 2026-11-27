@@ -149,8 +149,11 @@ export default function IncidentDetailScreen() {
   const reporterProfile =
     reporter && reporter.uid === reporterId ? reporter.profile : null;
 
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
   const handleStatusUpdate = (newStatus: string) => {
-    if (!incident) return;
+    if (!incident || updatingStatus) return;
+    const incidentId = incident.id;
     showAlert(
       "Update Status",
       `Change status to "${newStatus.replace("_", " ")}"?`,
@@ -159,11 +162,25 @@ export default function IncidentDetailScreen() {
         {
           text: "Confirm",
           onPress: async () => {
-            const result = await updateIncidentStatus(incident.id, newStatus);
+            setUpdatingStatus(true);
+            const result = await updateIncidentStatus(incidentId, newStatus);
+            setUpdatingStatus(false);
             if (result.success) {
-              loadIncident();
+              // Show the new status right away instead of reloading the
+              // whole page behind a spinner.
+              setIncident((prev) =>
+                prev && prev.id === incidentId
+                  ? { ...prev, status: newStatus }
+                  : prev,
+              );
+              if (result.notified === false) {
+                showAlert(
+                  "Status Updated",
+                  "The status was saved, but the reporter couldn't be notified.",
+                );
+              }
             } else {
-              showAlert("Error", "Failed to update status");
+              showAlert("Error", "Failed to update status. Please try again.");
             }
           },
         },
@@ -645,9 +662,10 @@ export default function IncidentDetailScreen() {
                     styles.statusButton,
                     { borderColor: option.color },
                     isCurrent && { backgroundColor: option.color + "20" },
+                    updatingStatus && !isCurrent && { opacity: 0.5 },
                   ]}
                   onPress={() => !isCurrent && handleStatusUpdate(option.key)}
-                  disabled={isCurrent}
+                  disabled={isCurrent || updatingStatus}
                 >
                   <Ionicons
                     name={option.icon}

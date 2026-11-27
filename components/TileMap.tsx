@@ -47,6 +47,15 @@ export type MapStartView =
   | { center: Coordinates; zoom: number }
   | { fit: Coordinates[] };
 
+/** A line drawn on the map under the pins, such as a route. */
+export type MapLine = {
+  points: Coordinates[];
+  color: string;
+  width: number;
+  /** Dotted, e.g. the bit off the road at either end of a route. */
+  dashed?: boolean;
+};
+
 type Camera = { center: WorldPoint; zoom: number };
 
 const MIN_ZOOM = 3;
@@ -78,6 +87,7 @@ const SELECTED_PIN = { width: 40, height: 52 };
 const PIN_TIP = 42 / 44;
 const BUBBLE = 36;
 const HALO = 48;
+const USER_HALO = 34;
 
 function clampZoom(zoom: number, max = MAX_ZOOM) {
   return Math.min(max, Math.max(MIN_ZOOM, zoom));
@@ -130,6 +140,75 @@ function cameraFor(view: MapStartView, width: number, height: number): Camera {
   );
 }
 
+/**
+ * Like cameraFor, but for the part of the map above `bottomInset` (covered
+ * by a details card): the view is centred in that visible strip.
+ */
+function cameraAbove(
+  view: MapStartView,
+  width: number,
+  height: number,
+  bottomInset: number,
+): Camera {
+  const visible = Math.max(height - bottomInset, Math.min(height, 160));
+  const camera = cameraFor(view, width, "fit" in view ? visible : height);
+  // The map's own centre is lower down, by half of what's covered.
+  return clampCamera(
+    {
+      zoom: camera.zoom,
+      center: {
+        x: camera.center.x,
+        y: camera.center.y + (height - visible) / 2 / worldSize(camera.zoom),
+      },
+    },
+    height,
+  );
+}
+
+/** Where a map point is on screen. */
+function toScreen(
+  point: WorldPoint,
+  camera: Camera,
+  width: number,
+  height: number,
+) {
+  const size = worldSize(camera.zoom);
+  let dx = point.x - camera.center.x;
+  if (dx > 0.5) dx -= 1;
+  else if (dx < -0.5) dx += 1;
+  return {
+    x: width / 2 + dx * size,
+    y: height / 2 + (point.y - camera.center.y) * size,
+  };
+}
+
+/** An SVG path through the points, skipping ones too close to see. */
+function linePath(
+  points: Coordinates[],
+  camera: Camera,
+  width: number,
+  height: number,
+) {
+  if (points.length < 2) return "";
+  const size = worldSize(camera.zoom);
+  const first = toWorld(points[0]);
+  const start = toScreen(first, camera, width, height);
+  let d = `M${start.x.toFixed(1)} ${start.y.toFixed(1)}`;
+  let last = start;
+  points.slice(1).forEach((coords, i) => {
+    const point = toWorld(coords);
+    // Measured from the first point, so a line never jumps when part of it
+    // is across the date line.
+    const x = start.x + (point.x - first.x) * size;
+    const y = start.y + (point.y - first.y) * size;
+    const isEnd = i === points.length - 2;
+    if (!isEnd && Math.abs(x - last.x) < 1.5 && Math.abs(y - last.y) < 1.5) return;
+    d += `L${x.toFixed(1)} ${y.toFixed(1)}`;
+    last = { x, y };
+  });
+  return d;
+}
+
 /** Zooms while keeping the map point under (x, y) where it is on screen. */
 function zoomAround(
   camera: Camera,
@@ -177,15 +256,9 @@ function groupMarkers(
   width: number,
   height: number,
 ): MarkerGroup[] {
-  const size = worldSize(camera.zoom);
   const groups: MarkerGroup[] = [];
   for (const marker of markers) {
-    const point = toWorld(marker.coords);
-    let dx = point.x - camera.center.x;
-    if (dx > 0.5) dx -= 1;
-    else if (dx < -0.5) dx += 1;
-    const x = width / 2 + dx * size;
-    const y = height / 2 + (point.y - camera.center.y) * size;
+    const { x, y } = toScreen(toWorld(marker.coords), camera, width, height);
     const offScreen =
       x < -BUBBLE ||
       x > width + BUBBLE ||
@@ -254,9 +327,20 @@ type TileMapProps = {
   onCenterChange?: (center: Coordinates) => void;
   /** The "show all reports" button (pointless with no pins). */
   showAllControl?: boolean;
+  /** Drawn under the pins, in order (later ones on top). */
+  lines?: MapLine[];
+  /** Where this device is: a blue "you are here" dot. */
+  userLocation?: Coordinates | null;
+  /**
+   * Moves the map to show all these points, above `bottomInset`, each time
+   * `key` changes - e.g. when a route comes in.
+   */
+  fitTo?: { key: string; points: Coordinates[] } | null;
   isDark?: boolean;
   style?: StyleProp<ViewStyle>;
 };
+
+const NO_LINES: MapLine[] = [];
 
 export function TileMap({
   markers,
@@ -267,11 +351,20 @@ export function TileMap({
   centerPin = false,
   onCenterChange,
   showAllControl = true,
+  lines = NO_LINES,
+  userLocation = null,
+  fitTo = null,
   isDark = false,
   style,
 }: TileMapProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [camera, setCamera] = useState<Camera | null>(null);
+  // The last `fitTo` the map moved for.
+  const [fittedKey, setFittedKey] = useState<string | null>(null);
+  if (fitTo && fitTo.key !== fittedKey && camera && size.width > 0) {
+    setFittedKey(fitTo.key);
+    setCamera(cameraAbove({ fit: fitTo.points }, size.width, size.height, bottomInset));
+  }
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   // Copies of state for the web wheel listener, which outlives renders.
   const sizeRef = useRef(size);
@@ -310,7 +403,13 @@ export function TileMap({
     sizeRef.current = { width, height };
     setSize({ width, height });
     setCamera((current) =>
-      current ? clampCamera(current, height) : cameraFor(startView, width, height),
+      current
+        ? clampCamera(current, height)
+        : // Starting on one report: its card opens at once, so keep the pin
+          // above the card rather than under it.
+          "center" in startView
+          ? cameraAbove(startView, width, height, bottomInset)
+          : cameraFor(startView, width, height),
     );
     measureOrigin();
   };
@@ -532,6 +631,24 @@ export function TileMap({
       borderRadius: HALO / 2,
       borderWidth: 2,
     },
+    userHalo: {
+      position: "absolute",
+      width: USER_HALO,
+      height: USER_HALO,
+      borderRadius: USER_HALO / 2,
+      backgroundColor: "rgba(0, 122, 255, 0.2)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    userDot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: "#007AFF",
+      borderWidth: 3,
+      borderColor: "#fff",
+      boxShadow: "0px 1px 4px rgba(0, 0, 0, 0.4)",
+    },
     controls: {
       position: "absolute",
       top: 12,
@@ -595,6 +712,64 @@ export function TileMap({
           style={[styles.tile, { left: tile.left, top: tile.top }]}
         />
       ))}
+
+      {ready && lines.length > 0 ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Svg width={size.width} height={size.height}>
+            {lines.map((line, i) => {
+              const d = linePath(line.points, camera, size.width, size.height);
+              if (!d) return null;
+              return line.dashed ? (
+                <Path
+                  key={i}
+                  d={d}
+                  fill="none"
+                  stroke={line.color}
+                  strokeWidth={line.width}
+                  strokeLinecap="round"
+                  strokeDasharray={`0.1 ${line.width * 2.5}`}
+                />
+              ) : (
+                <Fragment key={i}>
+                  {/* A white edge, so the line stands out on any street. */}
+                  <Path
+                    d={d}
+                    fill="none"
+                    stroke="#fff"
+                    strokeWidth={line.width + 4}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <Path
+                    d={d}
+                    fill="none"
+                    stroke={line.color}
+                    strokeWidth={line.width}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Fragment>
+              );
+            })}
+          </Svg>
+        </View>
+      ) : null}
+
+      {ready && userLocation
+        ? (() => {
+            const { x, y } = toScreen(toWorld(userLocation), camera, size.width, size.height);
+            return (
+              <View
+                pointerEvents="none"
+                accessible
+                accessibilityLabel="Your location"
+                style={[styles.userHalo, { left: x - USER_HALO / 2, top: y - USER_HALO / 2 }]}
+              >
+                <View style={styles.userDot} />
+              </View>
+            );
+          })()
+        : null}
 
       {groups.map((group) => {
         const mostUrgent = group.markers.reduce((a, b) => (b.rank < a.rank ? b : a));

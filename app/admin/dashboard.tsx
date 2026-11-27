@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
@@ -19,9 +19,19 @@ import IncidentTrendChart, {
 import { useAuth } from "../../contexts/AuthContext";
 import { getAllIncidents } from "../../services/firestoreService";
 import { buildStatusData, buildTrendData } from "../../utils/incidentCharts";
+import {
+  onIncidentStatusChange,
+  withIncidentStatus,
+} from "../../utils/incidentStatusEvents";
 import { useColorScheme } from "../../utils/useColorScheme";
 
 const TREND_DAYS = 14;
+
+type DashboardIncident = {
+  id: string;
+  createdAt?: { toDate: () => Date };
+  status?: string;
+};
 
 const QUICK_ACTIONS = [
   {
@@ -65,6 +75,23 @@ export default function AdminDashboard() {
   const [trendData, setTrendData] = useState<TrendPoint[]>([]);
   const [statusData, setStatusData] = useState<StatusSlice[]>([]);
   const [trendLoading, setTrendLoading] = useState(true);
+  // Kept so the status chart can be redrawn when a report's status changes.
+  const loadedIncidents = useRef<DashboardIncident[]>([]);
+
+  useEffect(
+    () =>
+      onIncidentStatusChange((incidentId, status) => {
+        const updated = withIncidentStatus(
+          loadedIncidents.current,
+          incidentId,
+          status,
+        );
+        if (updated === loadedIncidents.current) return;
+        loadedIncidents.current = updated;
+        setStatusData(buildStatusData(updated));
+      }),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -78,6 +105,7 @@ export default function AdminDashboard() {
       // just silently leave the charts empty with no error surfaced.
       if (!isSuperAdmin && !userRole?.agency) {
         if (!cancelled) {
+          loadedIncidents.current = [];
           setTrendData([]);
           setStatusData([]);
           setTrendLoading(false);
@@ -90,10 +118,8 @@ export default function AdminDashboard() {
         isSuperAdmin ? undefined : userRole?.agency,
       );
       if (!cancelled && result.success && result.data) {
-        const incidents = result.data as {
-          createdAt?: { toDate: () => Date };
-          status?: string;
-        }[];
+        const incidents = result.data as DashboardIncident[];
+        loadedIncidents.current = incidents;
         setTrendData(buildTrendData(incidents, TREND_DAYS));
         setStatusData(buildStatusData(incidents));
       }

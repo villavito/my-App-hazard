@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,6 +31,10 @@ import {
   type ReportPeriodKey,
   summarizeIncidents,
 } from "../../utils/incidentReport";
+import {
+  onIncidentStatusChange,
+  withIncidentStatus,
+} from "../../utils/incidentStatusEvents";
 import { useColorScheme } from "../../utils/useColorScheme";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -40,7 +43,6 @@ const ALL_AGENCIES = "All agencies";
 export default function ReportsScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
-  const router = useRouter();
   const { user, userRole, loading: authLoading } = useAuth();
   const isSuperAdmin = userRole?.role === "super_admin";
   const canViewReports = Boolean(
@@ -70,6 +72,15 @@ export default function ReportsScreen() {
   const [exporting, setExporting] = useState<"pdf" | "xlsx" | null>(null);
 
   const ranges = useMemo(() => getReportRanges(period), [period]);
+
+  // Count a report as resolved (etc.) as soon as an admin changes it.
+  useEffect(
+    () =>
+      onIncidentStatusChange((incidentId, status) => {
+        setIncidents((prev) => withIncidentStatus(prev, incidentId, status));
+      }),
+    [],
+  );
 
   useEffect(() => {
     // Firestore rules need request.auth populated, and the scope depends on the
@@ -192,10 +203,6 @@ export default function ReportsScreen() {
       flexDirection: "row",
       alignItems: "center",
       marginBottom: 16,
-    },
-    backButton: {
-      padding: 8,
-      marginRight: 8,
     },
     headerTitle: {
       fontSize: 22,
@@ -422,12 +429,6 @@ export default function ReportsScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.headerRow}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
-            <Ionicons name="arrow-back" size={24} color={colors.text} />
-          </TouchableOpacity>
           <Text style={styles.headerTitle}>Reports</Text>
         </View>
 

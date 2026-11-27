@@ -389,13 +389,3 @@ export async function openInMaps(
   }
   await Linking.openURL(webUrl);
 }
-
-/**
- * Turn-by-turn directions to the point in Google Maps: the app on a phone
- * that has it, the website otherwise.
- */
-export async function openDirections({ latitude, longitude }: Coordinates) {
-  await Linking.openURL(
-    `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`,
-  );
-}

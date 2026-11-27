@@ -19,12 +19,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AGENCIES, AGENCY_COLORS, type Agency } from "../../constants/agencies";
 import { INCIDENT_CATEGORIES } from "../../constants/incidentCategories";
 import { useAuth } from "../../contexts/AuthContext";
-import {
-  deleteIncidentReport,
-  getIncidentsByAgency,
-} from "../../services/firestoreService";
-import { showAlert } from "../../utils/crossPlatformAlert";
+import { getIncidentsByAgency } from "../../services/firestoreService";
 import { getIncidentVideoUrlCandidates } from "../../utils/incidentVideo";
+import {
+  onIncidentStatusChange,
+  withIncidentStatus,
+} from "../../utils/incidentStatusEvents";
 import { isStoredVideoUrl } from "../../utils/videoStore";
 import { useColorScheme } from "../../utils/useColorScheme";
 
@@ -339,6 +339,16 @@ export default function AdminIncidentsScreen() {
     loadIncidents();
   }, [loadIncidents]);
 
+  // This list stays open under the detail page, so show a status changed
+  // there (e.g. Resolved) as soon as the admin comes back.
+  useEffect(
+    () =>
+      onIncidentStatusChange((incidentId, status) => {
+        setIncidents((prev) => withIncidentStatus(prev, incidentId, status));
+      }),
+    [],
+  );
+
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_CATEGORIES);
 
   // An agency admin gets their agency's full category list, so every type is
@@ -375,44 +385,6 @@ export default function AdminIncidentsScreen() {
     [incidents, statusFilter, activeCategoryFilter],
   );
 
-  // Firestore rules already scope delete to the caller's own agency (or
-  // super_admin), so this can only ever act on an incident already visible
-  // in this admin's inbox - no separate agency check needed client-side.
-  const deleteIncident = async (id: string) => {
-    setIncidents((prev) => prev.filter((i) => i.id !== id));
-
-    const result = await deleteIncidentReport(id);
-    if (!result.success) {
-      // Re-fetch instead of restoring a snapshot taken before the optimistic
-      // update - a snapshot can be stale by the time this resolves (e.g. a
-      // concurrent pull-to-refresh already replaced it), and restoring it
-      // would silently discard that newer data.
-      await loadIncidents(true);
-      showAlert("Delete Failed", "Couldn't delete this incident report. Please try again.");
-      return;
-    }
-
-    // A concurrent refresh that resolved while this delete was still in
-    // flight could have reintroduced this incident (server hadn't processed
-    // the delete yet when that refresh read the list) - re-sync so the
-    // now-genuinely-deleted incident doesn't linger until the next manual pull.
-    await loadIncidents(true);
-  };
-
-  const confirmDelete = (item: Incident) => {
-    showAlert(
-      "Delete Incident Report",
-      `Delete this ${item.involvedAgency ?? ""} incident report? This cannot be undone.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => deleteIncident(item.id),
-        },
-      ],
-    );
-  };
 
   const styles = StyleSheet.create({
     container: {
@@ -579,21 +551,6 @@ export default function AdminIncidentsScreen() {
       fontSize: 13,
       fontWeight: "600",
     },
-    deleteButton: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 6,
-      backgroundColor: isDark ? "#3a1a1a" : "#fdecea",
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 8,
-    },
-    deleteText: {
-      color: "#FF3B30",
-      fontSize: 13,
-      fontWeight: "600",
-    },
   });
 
   const renderIncident = ({ item }: { item: Incident }) => (
@@ -670,12 +627,6 @@ export default function AdminIncidentsScreen() {
         >
           <Ionicons name="eye-outline" size={16} color="#007AFF" />
           <Text style={styles.viewDetailText}>View Details</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => confirmDelete(item)}
-        >
-          <Ionicons name="trash-outline" size={16} color="#FF3B30" />
         </TouchableOpacity>
       </View>
     </View>

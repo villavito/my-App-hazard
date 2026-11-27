@@ -20,6 +20,7 @@ import {
 } from "firebase/firestore";
 import { db, getAuthInstance } from "../config/firebase";
 import { AGENCIES, type Agency } from "../constants/agencies";
+import { emitIncidentStatusChange } from "../utils/incidentStatusEvents";
 import type { ReportSummary } from "../utils/reportDisplay";
 import { deleteIncidentVideo } from "../utils/videoStore";
 
@@ -568,25 +569,35 @@ export const updateIncidentStatus = async (
       status,
       updatedAt: serverTimestamp(),
     });
+    // Let the admin list, dashboard and reports show the new status now.
+    emitIncidentStatusChange(incidentId, status);
 
+    // The status is already saved at this point, so a failed notification
+    // mustn't make the admin think the update itself failed.
+    let notified = true;
     if (incidentSnap.exists()) {
       const incident = incidentSnap.data() as any;
       if (incident.userId) {
         const agency = incident.involvedAgency;
-        await addDoc(collection(db, "notifications"), {
-          userId: incident.userId,
-          incidentId,
-          agency: agency ?? null,
-          status,
-          title: agency ? `${agency} Report Update` : "Report Update",
-          message: `Your ${agency ? `${agency} ` : ""}incident report is now ${status.replace("_", " ")}.`,
-          read: false,
-          createdAt: serverTimestamp(),
-        });
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: incident.userId,
+            incidentId,
+            agency: agency ?? null,
+            status,
+            title: agency ? `${agency} Report Update` : "Report Update",
+            message: `Your ${agency ? `${agency} ` : ""}incident report is now ${status.replace("_", " ")}.`,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        } catch (error) {
+          console.warn("Status updated, but notifying the reporter failed:", error);
+          notified = false;
+        }
       }
     }
 
-    return { success: true };
+    return { success: true, notified };
   } catch (error) {
     console.error("Error updating incident status:", error);
     return { success: false, error };

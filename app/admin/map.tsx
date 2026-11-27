@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
+  type MapLine,
   type MapMarker,
   type MapStartView,
   TileMap,
@@ -28,12 +29,20 @@ import {
 } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
 import {
+  type DrivingRoute,
+  fetchDrivingRoute,
+  formatDriveTime,
+  getDevicePosition,
+  openGoogleMapsDirections,
+  openWazeDirections,
+  straightLineDistance,
+} from "../../utils/directions";
+import {
   type Coordinates,
   formatCoordinates,
   formatDistance,
   isCoordinatesText,
   lookupAddress,
-  openDirections,
   reportCoordinates,
 } from "../../utils/location";
 import { useColorScheme } from "../../utils/useColorScheme";
@@ -60,6 +69,25 @@ type MapIncident = {
 
 type Located = { incident: MapIncident; coords: Coordinates };
 type Filter = "all" | IncidentStatusKey;
+
+/** Getting from the admin's position to one report, step by step. */
+type Directions =
+  | { incidentId: string; stage: "locating" }
+  | { incidentId: string; stage: "routing"; from: Coordinates; accuracy: number | null }
+  | {
+      incidentId: string;
+      stage: "ready";
+      from: Coordinates;
+      accuracy: number | null;
+      /** null: no road route was found. */
+      route: DrivingRoute | null;
+    }
+  | { incidentId: string; stage: "no-location"; reason: "denied" | "unavailable" };
+
+const ROUTE_COLOR = "#007AFF";
+// Beyond this, the admin is told their start point is only approximate
+// (e.g. a desktop browser placing itself by its internet connection).
+const ROUGH_START_M = 500;
 
 const FILTERS: { key: Filter; label: string; color?: string }[] = [
   { key: "all", label: "All" },
@@ -286,6 +314,96 @@ export default function IncidentMapScreen() {
       clearInterval(timer);
     };
   }, []);
+
+  // Directions to the chosen report, drawn on this map.
+  const [directions, setDirections] = useState<Directions | null>(null);
+  // Bumped to drop an answer that arrives after the admin moved on.
+  const directionsRequest = useRef(0);
+  const stopDirections = () => {
+    directionsRequest.current += 1;
+    setDirections(null);
+  };
+  const startDirections = async ({ incident, coords }: Located) => {
+    const request = ++directionsRequest.current;
+    const isLatest = () => directionsRequest.current === request;
+    const incidentId = incident.id;
+    setDirections({ incidentId, stage: "locating" });
+    const position = await getDevicePosition();
+    if (!isLatest()) return;
+    if (!position.ok) {
+      setDirections({ incidentId, stage: "no-location", reason: position.reason });
+      return;
+    }
+    const from = position.coords;
+    setDirections({ incidentId, stage: "routing", from, accuracy: position.accuracy });
+    const route = await fetchDrivingRoute(from, coords);
+    if (!isLatest()) return;
+    setDirections({ incidentId, stage: "ready", from, accuracy: position.accuracy, route });
+  };
+
+  const trip = current && directions?.incidentId === current.incident.id ? directions : null;
+  const tripFrom = trip && "from" in trip ? trip.from : null;
+  const tripRoute = trip?.stage === "ready" ? trip.route : null;
+  const routeLines: MapLine[] = [];
+  let routeFit: { key: string; points: Coordinates[] } | null = null;
+  if (current && trip?.stage === "ready") {
+    if (tripRoute) {
+      const { path } = tripRoute;
+      routeLines.push(
+        // Dotted: from where you are to the nearest road, and from the end
+        // of the road to the pin.
+        { points: [trip.from, path[0]], color: ROUTE_COLOR, width: 4, dashed: true },
+        { points: path, color: ROUTE_COLOR, width: 6 },
+        { points: [path[path.length - 1], current.coords], color: ROUTE_COLOR, width: 4, dashed: true },
+      );
+    } else {
+      routeLines.push({
+        points: [trip.from, current.coords],
+        color: ROUTE_COLOR,
+        width: 4,
+        dashed: true,
+      });
+    }
+    routeFit = {
+      key: `${current.incident.id}|${trip.from.latitude},${trip.from.longitude}|${tripRoute ? "road" : "line"}`,
+      points: [trip.from, current.coords, ...(tripRoute?.path ?? [])],
+    };
+  }
+
+  // What the directions box says, by stage.
+  let tripMain = "";
+  let tripSub = "";
+  if (trip?.stage === "locating") {
+    tripMain = "Finding your location...";
+    tripSub = "Allow location access if you're asked.";
+  } else if (trip?.stage === "routing") {
+    tripMain = "Finding the fastest route...";
+    tripSub = "From your location, by car.";
+  } else if (trip?.stage === "ready" && current) {
+    const rough =
+      trip.accuracy !== null && trip.accuracy > ROUGH_START_M
+        ? ` Your location is approximate (±${formatDistance(trip.accuracy)}).`
+        : "";
+    if (tripRoute) {
+      tripMain = `${formatDriveTime(tripRoute.duration)} · ${formatDistance(tripRoute.distance)}`;
+      tripSub = `By car from your location, without traffic.${rough}`;
+    } else {
+      tripMain = `${formatDistance(straightLineDistance(trip.from, current.coords))} away`;
+      tripSub = `In a straight line - no road route was found. Google Maps or Waze can still guide you.${rough}`;
+    }
+  } else if (trip?.stage === "no-location") {
+    tripMain =
+      trip.reason === "denied" ? "Location access is off" : "Couldn't find your location";
+    tripSub =
+      trip.reason === "denied"
+        ? "Allow location for this site to see the route from you. Google Maps and Waze still work."
+        : "Google Maps and Waze can still guide you there.";
+  }
+
+  // How much of the map the details card covers, measured once it's drawn.
+  const [cardHeight, setCardHeight] = useState<number | null>(null);
+  const mapBottomInset =
+    current && cardHeight ? cardHeight + 34 + insets.bottom : CARD_SPACE + insets.bottom;
 
   const notice =
     incidents === null
@@ -544,6 +662,39 @@ export default function IncidentMapScreen() {
       fontSize: 14,
       fontWeight: "700",
     },
+    routeBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginTop: 12,
+      padding: 10,
+      borderRadius: 10,
+      backgroundColor: isDark ? "#16284a" : "#eef5ff",
+      borderWidth: 1,
+      borderColor: isDark ? "#24427a" : "#cfe3ff",
+    },
+    routeIcon: {
+      width: 26,
+      alignItems: "center",
+    },
+    routeText: {
+      flex: 1,
+    },
+    routeMain: {
+      fontSize: 16,
+      fontWeight: "800",
+      color: isDark ? "#fff" : "#1a1a2e",
+    },
+    routeSub: {
+      fontSize: 12,
+      lineHeight: 16,
+      marginTop: 2,
+      color: isDark ? "#aab4c8" : "#555",
+    },
+    routeClose: {
+      padding: 4,
+      alignSelf: "flex-start",
+    },
   });
 
   const subtitle =
@@ -623,10 +774,14 @@ export default function IncidentMapScreen() {
             selectedIds={selectedIds}
             onSelect={(ids) => {
               setSelection(ids ? { ids, index: 0 } : null);
+              stopDirections();
               // Looked at: no longer new.
               if (ids) setNewIds((current) => current.filter((id) => !ids.includes(id)));
             }}
-            bottomInset={CARD_SPACE + insets.bottom}
+            bottomInset={mapBottomInset}
+            lines={routeLines}
+            userLocation={tripFrom}
+            fitTo={routeFit}
             isDark={isDark}
           />
         ) : (
@@ -644,7 +799,10 @@ export default function IncidentMapScreen() {
         ) : null}
 
         {current ? (
-          <View style={styles.card}>
+          <View
+            style={styles.card}
+            onLayout={(event) => setCardHeight(Math.round(event.nativeEvent.layout.height))}
+          >
             <View style={styles.cardTop}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle}>{titleOf(current.incident)}</Text>
@@ -669,7 +827,10 @@ export default function IncidentMapScreen() {
               </View>
               <TouchableOpacity
                 style={styles.closeButton}
-                onPress={() => setSelection(null)}
+                onPress={() => {
+                  setSelection(null);
+                  stopDirections();
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
               >
@@ -699,22 +860,62 @@ export default function IncidentMapScreen() {
                   </Text>
                 ) : null,
               )}
-              {detailRow("calendar-outline", "Date", created ? formatDay(created) : "Unknown")}
-              {detailRow(
-                "time-outline",
-                "Time",
-                created
-                  ? `${formatTime(created)}${now !== null ? ` · ${timeAgo(created, now)}` : ""}`
-                  : "Unknown",
+              {/* While showing directions, keep the card short so more of
+                  the route shows: who to call and where to go. */}
+              {trip ? null : (
+                <>
+                  {detailRow("calendar-outline", "Date", created ? formatDay(created) : "Unknown")}
+                  {detailRow(
+                    "time-outline",
+                    "Time",
+                    created
+                      ? `${formatTime(created)}${now !== null ? ` · ${timeAgo(created, now)}` : ""}`
+                      : "Unknown",
+                  )}
+                  {current.incident.injuryLevel
+                    ? detailRow("medkit-outline", "Injury", current.incident.injuryLevel)
+                    : null}
+                  {current.incident.description
+                    ? detailRow("document-text-outline", "Details", current.incident.description)
+                    : null}
+                </>
               )}
-              {current.incident.injuryLevel
-                ? detailRow("medkit-outline", "Injury", current.incident.injuryLevel)
-                : null}
-              {current.incident.description
-                ? detailRow("document-text-outline", "Details", current.incident.description)
-                : null}
               {detailRow("location-outline", "Location", `${address}${locationNote}`)}
             </View>
+
+            {trip ? (
+              <View style={styles.routeBox} accessibilityLiveRegion="polite">
+                <View style={styles.routeIcon}>
+                  {trip.stage === "locating" || trip.stage === "routing" ? (
+                    <ActivityIndicator size="small" color={ROUTE_COLOR} />
+                  ) : (
+                    <Ionicons
+                      name={
+                        trip.stage === "no-location"
+                          ? "locate-outline"
+                          : tripRoute
+                            ? "car-outline"
+                            : "navigate-outline"
+                      }
+                      size={22}
+                      color={trip.stage === "no-location" ? "#FF9500" : ROUTE_COLOR}
+                    />
+                  )}
+                </View>
+                <View style={styles.routeText}>
+                  <Text style={styles.routeMain}>{tripMain}</Text>
+                  <Text style={styles.routeSub}>{tripSub}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.routeClose}
+                  onPress={stopDirections}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hide directions"
+                >
+                  <Ionicons name="close" size={18} color={isDark ? "#aaa" : "#666"} />
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             {selectedIds.length > 1 ? (
               <View style={styles.pager}>
@@ -748,31 +949,75 @@ export default function IncidentMapScreen() {
               </View>
             ) : null}
 
-            <View style={styles.cardActions}>
-              <TouchableOpacity
-                style={styles.primaryButton}
-                onPress={() =>
-                  router.push({
-                    pathname: "/admin/incident-detail",
-                    params: { id: current.incident.id },
-                  } as any)
-                }
-              >
-                <Ionicons name="document-text-outline" size={16} color="#fff" />
-                <Text style={styles.primaryButtonText}>Open report</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.secondaryButton}
-                onPress={() =>
-                  openDirections(current.coords).catch(() =>
-                    showAlert("Error", "Could not open Google Maps."),
-                  )
-                }
-              >
-                <Ionicons name="navigate-outline" size={16} color="#007AFF" />
-                <Text style={styles.secondaryButtonText}>Directions</Text>
-              </TouchableOpacity>
-            </View>
+            {trip ? (
+              <>
+                {/* Turn-by-turn guidance is the navigation apps' job. */}
+                <View style={styles.cardActions}>
+                  <TouchableOpacity
+                    style={styles.primaryButton}
+                    onPress={() =>
+                      openGoogleMapsDirections(current.coords, tripFrom).catch(() =>
+                        showAlert("Error", "Could not open Google Maps."),
+                      )
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Navigate with Google Maps"
+                  >
+                    <Ionicons name="navigate" size={16} color="#fff" />
+                    <Text style={styles.primaryButtonText}>Google Maps</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.secondaryButton}
+                    onPress={() =>
+                      openWazeDirections(current.coords).catch(() =>
+                        showAlert("Error", "Could not open Waze."),
+                      )
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Navigate with Waze"
+                  >
+                    <Ionicons name="car-sport-outline" size={16} color="#007AFF" />
+                    <Text style={styles.secondaryButtonText}>Waze</Text>
+                  </TouchableOpacity>
+                </View>
+                <View style={[styles.cardActions, { marginTop: 8 }]}>
+                  <TouchableOpacity
+                    style={styles.secondaryButton}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/admin/incident-detail",
+                        params: { id: current.incident.id },
+                      } as any)
+                    }
+                  >
+                    <Ionicons name="document-text-outline" size={16} color="#007AFF" />
+                    <Text style={styles.secondaryButtonText}>Open report</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <View style={styles.cardActions}>
+                <TouchableOpacity
+                  style={styles.primaryButton}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/admin/incident-detail",
+                      params: { id: current.incident.id },
+                    } as any)
+                  }
+                >
+                  <Ionicons name="document-text-outline" size={16} color="#fff" />
+                  <Text style={styles.primaryButtonText}>Open report</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.secondaryButton}
+                  onPress={() => void startDirections(current)}
+                >
+                  <Ionicons name="navigate-outline" size={16} color="#007AFF" />
+                  <Text style={styles.secondaryButtonText}>Directions</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         ) : null}
       </View>

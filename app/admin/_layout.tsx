@@ -16,6 +16,7 @@ import { AGENCIES, AGENCY_COLORS } from "../../constants/agencies";
 import { useAuth } from "../../contexts/AuthContext";
 import { signOutUser } from "../../services/authService";
 import { countPendingIncidents } from "../../services/firestoreService";
+import { onIncidentStatusChange } from "../../utils/incidentStatusEvents";
 // Not react-native's: that one left this header white on dark-mode phones.
 import { useColorScheme } from "../../utils/useColorScheme";
 
@@ -75,6 +76,12 @@ export default function AdminLayout() {
     const interval = setInterval(checkPending, 60000);
     return () => clearInterval(interval);
   }, [JSON.stringify(visibleAgencies), user, pendingRefresh]);
+
+  // A report marked In Progress or Resolved is no longer pending.
+  useEffect(
+    () => onIncidentStatusChange(() => setPendingRefresh((n) => n + 1)),
+    [],
+  );
 
   const toggleMenu = (label: string) => {
     setExpandedMenus((prev) =>
