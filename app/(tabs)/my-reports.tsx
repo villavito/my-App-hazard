@@ -17,6 +17,11 @@ import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
 import { useAuth } from "../../contexts/AuthContext";
 import { deleteIncidentReport, getUserIncidents } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
+import {
+  reportStatusColor,
+  reportStatusLabel,
+  reportTitle,
+} from "../../utils/reportDisplay";
 import { useColorScheme } from "../../utils/useColorScheme";
 
 type MyIncident = {
@@ -35,12 +40,6 @@ type MyIncident = {
 function formatReportDate(createdAt?: { toDate: () => Date }) {
   if (!createdAt?.toDate) return "Unknown date";
   return createdAt.toDate().toLocaleString();
-}
-
-function getReportStatusColor(status?: string) {
-  if (status === "resolved") return "#34C759";
-  if (status === "in_progress") return "#FF9500";
-  return "#FF3B30";
 }
 
 export default function MyReportsScreen() {
@@ -238,9 +237,7 @@ export default function MyReportsScreen() {
       onLongPress={() => handleLongPress(item)}
     >
       <View style={styles.cardHeader}>
-        <Text style={styles.cardTitle}>
-          {item.category || item.situation || item.description || "Incident Report"}
-        </Text>
+        <Text style={styles.cardTitle}>{reportTitle(item)}</Text>
         <View style={styles.badges}>
           {item.involvedAgency && (
             <View
@@ -252,13 +249,19 @@ export default function MyReportsScreen() {
               <Text style={styles.agencyTagText}>{item.involvedAgency}</Text>
             </View>
           )}
-          <View style={[styles.statusBadge, { backgroundColor: getReportStatusColor(item.status) }]}>
-            <Text style={styles.statusText}>{(item.status || "pending").replace("_", " ")}</Text>
+          <View style={[styles.statusBadge, { backgroundColor: reportStatusColor(item.status) }]}>
+            <Text style={styles.statusText}>{reportStatusLabel(item.status)}</Text>
           </View>
         </View>
       </View>
       {item.injuryLevel ? (
         <Text style={styles.meta}>Injury: {item.injuryLevel}</Text>
+      ) : null}
+      {/* Without a category the title already shows the description. */}
+      {item.category && item.description ? (
+        <Text style={styles.meta} numberOfLines={3}>
+          Details: {item.description}
+        </Text>
       ) : null}
       <Text style={styles.meta}>Location: {item.location || "Not provided"}</Text>
       <Text style={styles.meta}>Submitted: {formatReportDate(item.createdAt)}</Text>

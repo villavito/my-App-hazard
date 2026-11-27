@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+    BackHandler,
     Linking,
     Modal,
     Platform,
@@ -57,6 +58,9 @@ const IS_COMPUTER_BROWSER =
 // options, and the half-cut last row signals that there is more below.
 const DROPDOWN_ROW_HEIGHT = 48;
 const DROPDOWN_VISIBLE_ROWS = 4.5;
+
+// Room for the exact spot, who is involved and what happened.
+const DETAILS_MAX_LENGTH = 500;
 
 type DropdownFieldProps = {
   label: string;
@@ -272,8 +276,9 @@ export default function CaptureIncidentScreen() {
   const [activeAgencies, setActiveAgencies] = useState<Agency[]>([]);
   const [selectedAgency, setSelectedAgency] = useState<Agency | "">("");
   const [category, setCategory] = useState("");
-  // Free-text description typed by the reporter when the incident is "Other".
-  const [otherCategory, setOtherCategory] = useState("");
+  // The Details box: optional for every incident, but required for "Other",
+  // where it is the only description of what happened.
+  const [details, setDetails] = useState("");
   const isOtherCategory = category === "Other";
   const [injuryLevel, setInjuryLevel] = useState("");
 
@@ -415,16 +420,16 @@ export default function CaptureIncidentScreen() {
       fontWeight: "600",
       marginTop: 4,
     },
-    otherInputGroup: {
+    detailsGroup: {
       marginBottom: 10,
     },
-    otherLabel: {
+    detailsLabel: {
       fontSize: 14,
       fontWeight: "600",
       color: isDark ? "#fff" : "#000",
       marginBottom: 4,
     },
-    otherInput: {
+    detailsInput: {
       backgroundColor: isDark ? "#3a3a3a" : "#fff",
       borderWidth: 1,
       borderColor: isDark ? "#4a4a4a" : "#dee2e6",
@@ -434,6 +439,12 @@ export default function CaptureIncidentScreen() {
       color: isDark ? "#fff" : "#000",
       minHeight: 80,
       textAlignVertical: "top",
+    },
+    detailsCounter: {
+      fontSize: 11,
+      color: isDark ? "#888" : "#999",
+      textAlign: "right",
+      marginTop: 4,
     },
     container: {
       flex: 1,
@@ -659,12 +670,17 @@ export default function CaptureIncidentScreen() {
     }
   };
 
-  const searchMyLocation = async () => {
+  // `quiet` is the automatic search when the page opens. It shows no pop-ups
+  // of its own (only the device's one-time permission prompt): a blocked
+  // permission, location turned off or a failed fix just leaves the button
+  // for the reporter to tap, and that search then explains what is wrong.
+  const searchMyLocation = useCallback(async ({ quiet = false } = {}) => {
     setIsLocating(true);
     setLocatingStatus("Locating...");
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
+        if (quiet) return;
         // On web, once the browser itself reports the permission as denied,
         // JS can't reopen that prompt - the "Search My Location" button will
         // otherwise keep failing silently with no way to recover short of
@@ -684,7 +700,7 @@ export default function CaptureIncidentScreen() {
       }
 
       let servicesEnabled = await Location.hasServicesEnabledAsync();
-      if (!servicesEnabled && Platform.OS === "android") {
+      if (!servicesEnabled && Platform.OS === "android" && !quiet) {
         // Show the one-tap system "Turn on location?" dialog first.
         try {
           await Location.enableNetworkProviderAsync();
@@ -694,6 +710,7 @@ export default function CaptureIncidentScreen() {
         servicesEnabled = await Location.hasServicesEnabledAsync();
       }
       if (!servicesEnabled) {
+        if (quiet) return;
         showAlert(
           "Location Services Off",
           "Turn on your device location services, then try searching your location again.",
@@ -731,14 +748,26 @@ export default function CaptureIncidentScreen() {
       setLocation(address ?? formatCoordinates(coords));
     } catch (error) {
       console.warn("Error getting location:", error);
-      showAlert(
-        "Location Unavailable",
-        "Could not get your current location. Move near a window or outdoors, make sure GPS/Wi-Fi is enabled, then try again.",
-      );
+      if (!quiet) {
+        showAlert(
+          "Location Unavailable",
+          "Could not get your current location. Move near a window or outdoors, make sure GPS/Wi-Fi is enabled, then try again.",
+        );
+      }
     } finally {
       setIsLocating(false);
     }
-  };
+  }, []);
+
+  // Look for the reporter's location as soon as the page opens, so it is
+  // usually filled in by the time the rest of the form is. Once per visit: a
+  // recorded video brings the reporter back to this same page.
+  const autoLocateStarted = useRef(false);
+  useEffect(() => {
+    if (autoLocateStarted.current) return;
+    autoLocateStarted.current = true;
+    searchMyLocation({ quiet: true });
+  }, [searchMyLocation]);
 
   // The reporter moved the pin by hand: that spot replaces the device's.
   const applyPickedSpot = async (coords: Coordinates) => {
@@ -766,12 +795,60 @@ export default function CaptureIncidentScreen() {
     injuryLevel &&
     selectedAgency &&
     category &&
-    (!isOtherCategory || otherCategory.trim()),
+    (!isOtherCategory || details.trim()),
   );
   const isUploading = submittingAgency !== null;
   // The button's `disabled` only applies after a re-render, so a quick double
   // tap could otherwise start two uploads and file the same report twice.
   const submitInFlight = useRef(false);
+
+  // Whether the reporter has entered anything themselves. The location found
+  // automatically when the page opens doesn't count; a pin they moved does.
+  const hasUserInput = Boolean(
+    video ||
+      injuryLevel ||
+      selectedAgency ||
+      category ||
+      details.trim() ||
+      locationSource === "adjusted",
+  );
+
+  // Back to where the reporter came from, or Home when this page was opened
+  // directly (a browser refresh, say) and there is nothing to go back to.
+  const leavePage = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/home");
+  }, [router]);
+
+  // Asks first when leaving would throw away what was entered.
+  const confirmLeave = useCallback(() => {
+    if (!hasUserInput) {
+      leavePage();
+      return;
+    }
+    showAlert("Discard this report?", "What you've added so far will be lost.", [
+      { text: "Keep editing", style: "cancel" },
+      { text: "Discard", style: "destructive", onPress: leavePage },
+    ]);
+  }, [hasUserInput, leavePage]);
+
+  // Android's back button asks before leaving, while this page is on screen.
+  // During an upload it does nothing: leaving then would make the finished
+  // upload's "go back" step leave the page the reporter went to instead.
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener(
+        "hardwareBackPress",
+        () => {
+          if (isUploading) return true;
+          if (!hasUserInput) return false;
+          confirmLeave();
+          return true;
+        },
+      );
+      return () => subscription.remove();
+    }, [isUploading, hasUserInput, confirmLeave]),
+  );
 
   // Reads the recorded or picked video and saves it in Firestore (see
   // utils/videoStore), returning the videoUrl to store on the incident.
@@ -829,9 +906,7 @@ export default function CaptureIncidentScreen() {
         !injuryLevel ? "injury level" : null,
         !selectedAgency ? "agency" : null,
         !category ? "incident" : null,
-        isOtherCategory && !otherCategory.trim()
-          ? "incident description"
-          : null,
+        isOtherCategory && !details.trim() ? "incident description" : null,
       ].filter(Boolean);
 
       showAlert(
@@ -872,10 +947,11 @@ export default function CaptureIncidentScreen() {
         userEmail: user.email ?? "",
         videoUrl,
         involvedAgency: agency,
+        // "Other" stays "Other" so admin filters still group it.
         category,
-        // Category stays "Other" so admin filters still group it; the typed
-        // text goes in `description`, which the admin screens already show.
-        ...(isOtherCategory ? { description: otherCategory.trim() } : {}),
+        // The Details text, for any incident. The admin report page, map,
+        // new-report alert and exports already show `description`.
+        ...(details.trim() ? { description: details.trim() } : {}),
         injuryLevel,
         location: location.trim(),
         coordinates,
@@ -915,7 +991,7 @@ export default function CaptureIncidentScreen() {
         "Success",
         `Incident report submitted to ${agency} successfully!`,
       );
-      router.back();
+      leavePage();
     } catch (error: unknown) {
       console.error("Error uploading incident:", error);
 
@@ -1039,7 +1115,7 @@ export default function CaptureIncidentScreen() {
               styles.locationButton,
               isLocating && styles.locationButtonDisabled,
             ]}
-            onPress={searchMyLocation}
+            onPress={() => searchMyLocation()}
             disabled={isLocating}
           >
             <Ionicons name="locate" size={18} color="#fff" />
@@ -1132,9 +1208,9 @@ export default function CaptureIncidentScreen() {
           onSelect={(value) => {
             // Incident types belong to an agency, so switching agencies
             // clears whatever was picked from the previous agency's list.
+            // The Details text is about the incident itself, so it stays.
             if (value !== selectedAgency) {
               setCategory("");
-              setOtherCategory("");
             }
             setSelectedAgency(value as Agency);
           }}
@@ -1152,20 +1228,30 @@ export default function CaptureIncidentScreen() {
           />
         ) : null}
 
-        {selectedAgency && isOtherCategory ? (
-          <View style={styles.otherInputGroup}>
-            <Text style={styles.otherLabel}>Describe the incident</Text>
-            <TextInput
-              style={styles.otherInput}
-              value={otherCategory}
-              onChangeText={setOtherCategory}
-              placeholder="Type what happened..."
-              placeholderTextColor={isDark ? "#888" : "#999"}
-              multiline
-              maxLength={200}
-            />
-          </View>
-        ) : null}
+        <View style={styles.detailsGroup}>
+          <Text style={styles.detailsLabel}>
+            {isOtherCategory ? "Describe the incident" : "Details (optional)"}
+          </Text>
+          <TextInput
+            style={styles.detailsInput}
+            value={details}
+            onChangeText={setDetails}
+            placeholder={
+              isOtherCategory
+                ? "Type what happened..."
+                : "E.g. exact spot, how many people, what you saw"
+            }
+            placeholderTextColor={isDark ? "#888" : "#999"}
+            multiline
+            maxLength={DETAILS_MAX_LENGTH}
+            accessibilityLabel={
+              isOtherCategory ? "Describe the incident" : "Details, optional"
+            }
+          />
+          <Text style={styles.detailsCounter}>
+            {details.length}/{DETAILS_MAX_LENGTH}
+          </Text>
+        </View>
 
         {activeAgencies.length > 0 ? (
           <>

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -14,9 +14,22 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  LatestReportCard,
+  type LatestReportState,
+} from "../../components/LatestReportCard";
+import { WeatherWarningCard } from "../../components/WeatherWarningCard";
 import { useAuth } from "../../contexts/AuthContext";
+import { getLatestUserIncident } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
 import { useColorScheme } from "../../utils/useColorScheme";
+import {
+  getRainChance,
+  getWeatherWarnings,
+  heatIndexC,
+  HOURLY_FORECAST_QUERY,
+  type WeatherWarning,
+} from "../../utils/weatherWarnings";
 
 // WMO weather codes (https://open-meteo.com/en/docs) collapsed into a small
 // set of icon/label buckets - the API returns a granular code but the widget
@@ -54,6 +67,10 @@ function describeWeatherCode(code: number) {
   );
 }
 
+// Once the weather (and its warnings for the next few hours) is this old, it
+// is fetched again the next time Home is shown or checked.
+const WEATHER_MAX_AGE_MS = 30 * 60 * 1000;
+
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
@@ -63,13 +80,30 @@ export default function HomeScreen() {
   const [weather, setWeather] = useState<{
     temperature: number;
     code: number;
+    // Heat index (temperature plus humidity), when humidity is known.
+    feelsLike: number | null;
+    // Highest chance of rain in the next few hours.
+    rain: ReturnType<typeof getRainChance>;
   } | null>(null);
   const [weatherError, setWeatherError] = useState<string | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [weatherPermissionBlocked, setWeatherPermissionBlocked] =
     useState(false);
+  // Warnings for the next few hours; null hides the card (no forecast yet, or
+  // it failed) so it never shows an "all clear" it can't back up.
+  const [warnings, setWarnings] = useState<{
+    list: WeatherWarning[];
+    checkedAt: number;
+  } | null>(null);
+  // When the weather was last requested, for the half-hourly refresh.
+  const weatherRequestedAt = useRef(0);
+  const [latestReport, setLatestReport] = useState<LatestReportState>({
+    status: "loading",
+  });
 
-  const fetchWeather = async () => {
+  const fetchWeather = useCallback(async () => {
+    weatherRequestedAt.current = Date.now();
+    let gotForecast = false;
     setWeatherLoading(true);
     setWeatherError(null);
     setWeatherPermissionBlocked(false);
@@ -139,7 +173,7 @@ export default function HomeScreen() {
         }
       }
 
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${position.coords.latitude}&longitude=${position.coords.longitude}&current_weather=true`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${position.coords.latitude}&longitude=${position.coords.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&${HOURLY_FORECAST_QUERY}`;
 
       // Android's OkHttp sometimes reuses a keep-alive connection the server
       // already closed and fails with "unexpected end of stream"; a retry
@@ -158,25 +192,71 @@ export default function HomeScreen() {
         }
       }
 
+      const checkedAt = Date.now();
+      const current = json.current;
       setWeather({
-        temperature: Math.round(json.current_weather.temperature),
-        code: json.current_weather.weathercode,
+        temperature: Math.round(current.temperature_2m),
+        code: current.weather_code,
+        feelsLike:
+          current.relative_humidity_2m != null
+            ? Math.round(
+                heatIndexC(current.temperature_2m, current.relative_humidity_2m),
+              )
+            : null,
+        rain: getRainChance(json.hourly, checkedAt),
       });
+      const list = getWeatherWarnings(json.hourly, checkedAt);
+      setWarnings(list ? { list, checkedAt } : null);
+      gotForecast = true;
     } catch (error) {
       console.warn("Error fetching weather:", error);
       setWeatherError("Couldn't load weather");
     } finally {
+      // Old warnings would describe hours that have passed.
+      if (!gotForecast) setWarnings(null);
       setWeatherLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchWeather();
   }, []);
+
+  const loadLatestReport = useCallback(async () => {
+    // Signed out, or a browser refresh still restoring the sign-in.
+    if (!user) {
+      setLatestReport({ status: "loading" });
+      return;
+    }
+    const result = await getLatestUserIncident(user.uid);
+    if (result.success) {
+      setLatestReport({ status: "ready", ...result.data });
+    } else {
+      // Keep what is already shown; only report a failure if nothing is.
+      setLatestReport((prev) =>
+        prev.status === "ready" ? prev : { status: "error" },
+      );
+    }
+  }, [user]);
+
+  // Tabs stay open in the background, so refresh each time Home is shown: a
+  // report just sent with the + button, or a status an agency just changed,
+  // shows up. The weather is fetched again once it is half an hour old -
+  // checked on showing Home and each minute while it stays open - so the
+  // warnings keep covering the next few hours.
+  useFocusEffect(
+    useCallback(() => {
+      loadLatestReport();
+      const refreshStaleWeather = () => {
+        if (Date.now() - weatherRequestedAt.current > WEATHER_MAX_AGE_MS) {
+          fetchWeather();
+        }
+      };
+      refreshStaleWeather();
+      const timer = setInterval(refreshStaleWeather, 60 * 1000);
+      return () => clearInterval(timer);
+    }, [loadLatestReport, fetchWeather]),
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchWeather();
+    await Promise.all([fetchWeather(), loadLatestReport()]);
     setRefreshing(false);
   };
 
@@ -241,23 +321,24 @@ export default function HomeScreen() {
       flex: 1,
       backgroundColor: isDark ? "#1a1a1a" : "#fff",
       borderRadius: 14,
-      padding: 14,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      justifyContent: "center",
       boxShadow: "0px 1px 3px rgba(0, 0, 0, 0.1)",
     },
     dateCardMonth: {
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: "700",
       color: "#7a5f4a",
       letterSpacing: 1,
     },
     dateCardDay: {
-      fontSize: 32,
+      fontSize: 20,
       fontWeight: "800",
       color: isDark ? "#fff" : "#000",
-      marginTop: 2,
     },
     dateCardWeekday: {
-      fontSize: 13,
+      fontSize: 12,
       color: isDark ? "#888" : "#666",
       marginTop: 2,
     },
@@ -267,19 +348,32 @@ export default function HomeScreen() {
       justifyContent: "space-between",
     },
     weatherTemp: {
-      fontSize: 28,
+      fontSize: 20,
       fontWeight: "800",
       color: isDark ? "#fff" : "#000",
     },
     weatherLabel: {
-      fontSize: 13,
+      fontSize: 12,
       color: isDark ? "#888" : "#666",
-      marginTop: 6,
+      marginTop: 2,
+    },
+    weatherDetail: {
+      fontSize: 12,
+      color: isDark ? "#888" : "#666",
+      marginTop: 1,
+    },
+    weatherRain: {
+      color: "#007AFF",
+      fontWeight: "600",
     },
     weatherErrorText: {
       fontSize: 12,
       color: isDark ? "#888" : "#666",
       marginTop: 6,
+    },
+    fullWidthRow: {
+      paddingHorizontal: 20,
+      marginTop: 10,
     },
     section: {
       paddingHorizontal: 20,
@@ -340,12 +434,14 @@ export default function HomeScreen() {
         {/* Date & Weather */}
         <View style={styles.widgetRow}>
           <View style={styles.widgetCard}>
-            <Text style={styles.dateCardMonth}>
-              {new Date()
-                .toLocaleDateString("en-US", { month: "long" })
-                .toUpperCase()}
+            <Text style={styles.dateCardDay}>
+              <Text style={styles.dateCardMonth}>
+                {new Date()
+                  .toLocaleDateString("en-US", { month: "short" })
+                  .toUpperCase()}{" "}
+              </Text>
+              {new Date().getDate()}
             </Text>
-            <Text style={styles.dateCardDay}>{new Date().getDate()}</Text>
             <Text style={styles.dateCardWeekday}>
               {new Date().toLocaleDateString("en-US", { weekday: "long" })}
             </Text>
@@ -380,13 +476,34 @@ export default function HomeScreen() {
                   </Text>
                   <Ionicons
                     name={describeWeatherCode(weather.code).icon}
-                    size={28}
+                    size={22}
                     color="#007AFF"
                   />
                 </View>
                 <Text style={styles.weatherLabel}>
                   {describeWeatherCode(weather.code).label}
                 </Text>
+                {weather.feelsLike != null ? (
+                  <Text style={styles.weatherDetail}>
+                    Feels like {weather.feelsLike}°C
+                  </Text>
+                ) : null}
+                {weather.rain ? (
+                  <Text
+                    style={[
+                      styles.weatherDetail,
+                      weather.rain.likely && styles.weatherRain,
+                    ]}
+                  >
+                    {weather.rain.likely
+                      ? `Rain ${weather.rain.percent}% by ${new Date(
+                          weather.rain.at,
+                        )
+                          .toLocaleTimeString("en-US", { hour: "numeric" })
+                          .replace(/\s/g, " ")}`
+                      : "No rain expected"}
+                  </Text>
+                ) : null}
               </>
             ) : (
               <>
@@ -395,6 +512,28 @@ export default function HomeScreen() {
               </>
             )}
           </TouchableOpacity>
+        </View>
+
+        {warnings && (
+          <View style={styles.fullWidthRow}>
+            <WeatherWarningCard
+              warnings={warnings.list}
+              checkedAt={warnings.checkedAt}
+              isDark={isDark}
+            />
+          </View>
+        )}
+
+        {/* MY LATEST REPORT */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>MY LATEST REPORT</Text>
+          </View>
+          <LatestReportCard
+            state={latestReport}
+            isDark={isDark}
+            onOpenReports={() => router.navigate("/my-reports")}
+          />
         </View>
 
       </ScrollView>

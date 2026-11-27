@@ -20,6 +20,7 @@ import {
 } from "firebase/firestore";
 import { db, getAuthInstance } from "../config/firebase";
 import { AGENCIES, type Agency } from "../constants/agencies";
+import type { ReportSummary } from "../utils/reportDisplay";
 import { deleteIncidentVideo } from "../utils/videoStore";
 
 // User Services
@@ -110,6 +111,46 @@ export const getUserIncidents = async (userId: string) => {
   } catch (error) {
     console.error("Error getting user incidents:", error);
     return { success: false, error };
+  }
+};
+
+// The user's newest report and how many they have sent, for the Home screen
+// card. Two reads (one document and one count) however many reports there
+// are - fetching them all would cost a read per report on every visit to Home.
+// Uses the userId + createdAt index in firestore.indexes.json.
+export const getLatestUserIncident = async (userId: string) => {
+  // Same sign-out timing guard as getUnreadCounts below.
+  if (getAuthInstance().currentUser?.uid !== userId) {
+    return { success: false as const, error: "Not signed in as this user" };
+  }
+  try {
+    const own = where("userId", "==", userId);
+    const [latestSnapshot, countSnapshot] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, "incidents"),
+          own,
+          orderBy("createdAt", "desc"),
+          limit(1),
+        ),
+      ),
+      getCountFromServer(query(collection(db, "incidents"), own)),
+    ]);
+    const newest = latestSnapshot.docs[0];
+    return {
+      success: true as const,
+      data: {
+        latest: newest
+          ? ({ id: newest.id, ...newest.data() } as ReportSummary)
+          : null,
+        total: countSnapshot.data().count,
+      },
+    };
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "permission-denied") {
+      console.error("Error getting the latest incident:", error);
+    }
+    return { success: false as const, error };
   }
 };
 
