@@ -31,6 +31,10 @@ import {
 } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
 import { buildStatusData, buildTrendData } from "../../utils/incidentCharts";
+import {
+  onIncidentStatusChange,
+  withIncidentStatus,
+} from "../../utils/incidentStatusEvents";
 import { useColorScheme } from "../../utils/useColorScheme";
 
 const TREND_DAYS = 14;
@@ -213,6 +217,16 @@ export default function SuperAdminDashboard() {
       cancelled = true;
     };
   }, [user, isSuperAdmin, applyResults]);
+
+  // This page stays open under the report it opened, so show a status changed
+  // there (e.g. Resolved) as soon as the super admin comes back.
+  useEffect(
+    () =>
+      onIncidentStatusChange((incidentId, status) => {
+        setIncidents((prev) => withIncidentStatus(prev, incidentId, status));
+      }),
+    [],
+  );
 
   const handleRefresh = async () => {
     setRefreshing(true);

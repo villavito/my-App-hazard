@@ -3,6 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   FlatList,
+  Platform,
   RefreshControl,
   StyleSheet,
   Text,
@@ -99,6 +100,15 @@ export default function NotificationsScreen() {
   };
 
   const handleLongPress = (item: AppNotification) => {
+    // The browser's own box has only OK and Cancel, so it can't offer both
+    // choices. The alert's own page has a "Mark as read" button.
+    if (Platform.OS === 'web') {
+      showAlert(item.title, 'Delete this notification?', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => removeNotification(item.id) },
+      ]);
+      return;
+    }
     showAlert(item.title, 'What would you like to do with this notification?', [
       ...(!item.read
         ? [{ text: 'Mark as read', onPress: () => markAsRead(item.id) }]

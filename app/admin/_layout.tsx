@@ -13,9 +13,10 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NewReportAlert } from "../../components/NewReportAlert";
 import { AGENCIES, AGENCY_COLORS } from "../../constants/agencies";
+import { INCIDENT_STATUSES } from "../../constants/incidentStatus";
 import { useAuth } from "../../contexts/AuthContext";
 import { signOutUser } from "../../services/authService";
-import { countPendingIncidents } from "../../services/firestoreService";
+import { countIncidentsWithStatus } from "../../services/firestoreService";
 import { onIncidentStatusChange } from "../../utils/incidentStatusEvents";
 // Not react-native's: that one left this header white on dark-mode phones.
 import { useColorScheme } from "../../utils/useColorScheme";
@@ -25,13 +26,42 @@ const SIDEBAR_WIDTH = SCREEN_WIDTH * 0.75;
 
 const INBOX_AGENCIES = AGENCIES;
 
+// The reports list's menu entry. It starts open, so its per-status links
+// show without an extra tap.
+const REPORTS_MENU = "Incident Reports";
+
+type NavChild = {
+  label: string;
+  route: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  color: string;
+  badge?: string;
+};
+
 type NavItem = {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   route?: string;
   badge?: string;
-  children?: { label: string; route: string }[];
+  children?: NavChild[];
 };
+
+// Adds up one status's report count across the agencies an admin can see.
+async function countForAgencies(
+  agencies: readonly string[],
+  status: string,
+): Promise<number> {
+  const results = await Promise.all(
+    agencies.map((agency) => countIncidentsWithStatus(agency, status)),
+  );
+  return results.reduce(
+    (sum, result) => sum + (result.success ? result.data : 0),
+    0,
+  );
+}
+
+const countBadge = (count: number) =>
+  count > 0 ? (count > 99 ? "99+" : String(count)) : undefined;
 
 export default function AdminLayout() {
   const colorScheme = useColorScheme();
@@ -40,9 +70,10 @@ export default function AdminLayout() {
   const router = useRouter();
   const { user, userRole } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [expandedMenus, setExpandedMenus] = useState<string[]>([]);
+  const [expandedMenus, setExpandedMenus] = useState<string[]>([REPORTS_MENU]);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
+  const [inProgressCount, setInProgressCount] = useState(0);
   // Bumped when a new report pops up, so the badge recounts right away.
   const [pendingRefresh, setPendingRefresh] = useState(0);
 
@@ -62,13 +93,7 @@ export default function AdminLayout() {
     if (!user) return;
 
     const checkPending = () => {
-      Promise.all(visibleAgencies.map((agency) => countPendingIncidents(agency))).then(
-        (results) => {
-          setPendingCount(
-            results.reduce((sum, result) => sum + (result.success ? result.data : 0), 0),
-          );
-        }
-      );
+      countForAgencies(visibleAgencies, "pending").then(setPendingCount);
     };
 
     checkPending();
@@ -82,6 +107,16 @@ export default function AdminLayout() {
     () => onIncidentStatusChange(() => setPendingRefresh((n) => n + 1)),
     [],
   );
+
+  // The In Progress count only shows in the menu, so it's counted when the
+  // menu opens instead of every minute (each count is a read on the free
+  // plan). Pending is recounted then too, so the two numbers agree.
+  const openSidebar = () => {
+    setSidebarOpen(true);
+    if (!user) return;
+    countForAgencies(visibleAgencies, "in_progress").then(setInProgressCount);
+    countForAgencies(visibleAgencies, "pending").then(setPendingCount);
+  };
 
   const toggleMenu = (label: string) => {
     setExpandedMenus((prev) =>
@@ -104,11 +139,32 @@ export default function AdminLayout() {
       : []),
     {
       icon: "file-tray-full-outline",
-      label: "Notifications",
-      route: "/admin/incidents",
-      badge: pendingCount > 0 ? String(pendingCount) : undefined,
+      label: REPORTS_MENU,
+      badge: countBadge(pendingCount),
+      // One link per status, each opening the list already filtered to it.
+      children: [
+        {
+          label: "All Reports",
+          route: "/admin/incidents",
+          icon: "albums-outline",
+          color: "#007AFF",
+        },
+        ...INCIDENT_STATUSES.map((status) => ({
+          label: status.label,
+          route: `/admin/incidents?status=${status.key}`,
+          icon: status.icon,
+          color: status.color,
+          badge:
+            status.key === "pending"
+              ? countBadge(pendingCount)
+              : status.key === "in_progress"
+                ? countBadge(inProgressCount)
+                : undefined,
+        })),
+      ],
     },
     { icon: "map-outline", label: "Incident Map", route: "/admin/map" },
+    { icon: "bar-chart-outline", label: "Reports", route: "/admin/reports" },
     { icon: "person-outline", label: "Profile", route: "/profile" },
   ];
 
@@ -355,12 +411,19 @@ export default function AdminLayout() {
       marginLeft: 8,
     },
     childItem: {
+      flexDirection: "row",
+      alignItems: "center",
       paddingLeft: 58,
+      paddingRight: 20,
       paddingVertical: 10,
     },
+    childIcon: {
+      marginRight: 10,
+    },
     childLabel: {
+      flex: 1,
       fontSize: 14,
-      color: isDark ? "#aaa" : "#666",
+      color: isDark ? "#bbb" : "#555",
     },
     childLabelActive: {
       color: "#007AFF",
@@ -419,11 +482,12 @@ export default function AdminLayout() {
           <Text style={[styles.navLabel, false && styles.navLabelActive]}>
             {item.label}
           </Text>
-          {item.badge && (
+          {/* Once open, the badge moves to the matching link below. */}
+          {item.badge && !(hasChildren && isExpanded) ? (
             <View style={styles.navBadge}>
               <Text style={styles.navBadgeText}>{item.badge}</Text>
             </View>
-          )}
+          ) : null}
           {hasChildren && (
             <Ionicons
               name={isExpanded ? "chevron-up" : "chevron-down"}
@@ -435,17 +499,30 @@ export default function AdminLayout() {
         </TouchableOpacity>
         {hasChildren && isExpanded && (
           <View>
-            {item.children!.map((child, idx) => (
+            {item.children!.map((child) => (
               <TouchableOpacity
-                key={idx}
+                key={child.route}
                 style={styles.childItem}
                 onPress={() => handleNavigation(child.route)}
               >
+                <Ionicons
+                  name={child.icon}
+                  size={16}
+                  color={child.color}
+                  style={styles.childIcon}
+                />
                 <Text
                   style={[styles.childLabel, false && styles.childLabelActive]}
                 >
                   {child.label}
                 </Text>
+                {child.badge ? (
+                  <View
+                    style={[styles.navBadge, { backgroundColor: child.color }]}
+                  >
+                    <Text style={styles.navBadgeText}>{child.badge}</Text>
+                  </View>
+                ) : null}
               </TouchableOpacity>
             ))}
           </View>
@@ -460,7 +537,7 @@ export default function AdminLayout() {
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.menuButton}
-          onPress={() => setSidebarOpen(true)}
+          onPress={openSidebar}
         >
           <Ionicons
             name="menu-outline"
@@ -575,9 +652,10 @@ export default function AdminLayout() {
             </View>
 
             {/* Navigation */}
+            {/* On short screens the list scrolls; the bar shows there's more. */}
             <ScrollView
               style={styles.sidebarNav}
-              showsVerticalScrollIndicator={false}
+              showsVerticalScrollIndicator
             >
               {mainNavItems.map((item, index) => renderNavItem(item, index))}
             </ScrollView>

@@ -1,19 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useColorScheme } from "../utils/useColorScheme";
 
 export default function AboutScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
-  const router = useRouter();
 
   const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: isDark ? "#000" : "#f5f5f5" },
@@ -24,12 +16,6 @@ export default function AboutScreen() {
       paddingTop: 16,
       paddingBottom: 12,
       backgroundColor: isDark ? "#1a1a1a" : "#fff",
-    },
-    backButton: {
-      padding: 8,
-      borderRadius: 8,
-      backgroundColor: isDark ? "#2a2a2a" : "#f0f0f0",
-      marginRight: 12,
     },
     headerTitle: {
       fontSize: 20,
@@ -95,16 +81,6 @@ export default function AboutScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <Ionicons
-            name="arrow-back"
-            size={22}
-            color={isDark ? "#fff" : "#000"}
-          />
-        </TouchableOpacity>
         <Text style={styles.headerTitle}>About</Text>
       </View>
       <ScrollView

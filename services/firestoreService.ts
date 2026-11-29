@@ -244,6 +244,7 @@ export type NewIncidentAlert = {
   id: string;
   category?: string;
   description?: string;
+  incidentLevel?: string | null;
   injuryLevel?: string;
   location?: string;
   involvedAgency?: string;
@@ -431,21 +432,25 @@ export const setAgencyInactive = async (agency: Agency) => {
   }
 };
 
-// How many of an agency's reports are still pending. Counted server-side (one
-// read per 1,000 matches), so the admin badge - polled while the dashboard is
-// open - neither downloads reports nor stops counting at the newest 50.
-export const countPendingIncidents = async (agency: string) => {
+// How many of an agency's reports have a status, e.g. "pending". Counted
+// server-side (one read per 1,000 matches), so the admin badges - the pending
+// one is polled while the dashboard is open - neither download reports nor
+// stop counting at the newest 50.
+export const countIncidentsWithStatus = async (
+  agency: string,
+  status: string,
+) => {
   try {
     const snapshot = await getCountFromServer(
       query(
         collection(db, "incidents"),
         where("involvedAgency", "==", agency),
-        where("status", "==", "pending"),
+        where("status", "==", status),
       ),
     );
     return { success: true as const, data: snapshot.data().count };
   } catch (error) {
-    console.error("Error counting pending incidents:", error);
+    console.error(`Error counting ${status} incidents:`, error);
     return { success: false as const, error };
   }
 };
@@ -735,17 +740,25 @@ export const getUserNotifications = async (userId: string) => {
 
     // Label older agency messages once, so the Inbox badge's count query
     // (which filters on `type`) finds them too. Waited for, so a badge
-    // recount straight after this sees them in the right tab.
-    await Promise.all(
-      notifications
-        .filter((n: any) => !n.type && isAgencyMessage(n))
-        .map((n: any) => {
-          n.type = "message";
-          return updateDoc(doc(db, "notifications", n.id), {
-            type: "message",
-          }).catch(() => {});
-        }),
+    // recount straight after this sees them in the right tab - but not for
+    // long: a write never finishes while the device is offline, and the list
+    // itself is already loaded.
+    const unlabelled = notifications.filter(
+      (n: any) => !n.type && isAgencyMessage(n),
     );
+    if (unlabelled.length > 0) {
+      await Promise.race([
+        Promise.all(
+          unlabelled.map((n: any) => {
+            n.type = "message";
+            return updateDoc(doc(db, "notifications", n.id), {
+              type: "message",
+            }).catch(() => {});
+          }),
+        ),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
 
     return { success: true, data: notifications };
   } catch (error) {

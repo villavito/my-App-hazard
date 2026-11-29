@@ -101,15 +101,21 @@ export default function HomeScreen() {
     status: "loading",
   });
 
-  const fetchWeather = useCallback(async () => {
+  // `auto` is the half-hourly refresh, which nobody tapped for: it shows no
+  // permission or "Turn on location?" prompts, and leaves what the card says
+  // until there is a new answer.
+  const fetchWeather = useCallback(async ({ auto = false } = {}) => {
     weatherRequestedAt.current = Date.now();
     let gotForecast = false;
-    setWeatherLoading(true);
-    setWeatherError(null);
-    setWeatherPermissionBlocked(false);
+    if (!auto) {
+      setWeatherLoading(true);
+      setWeatherError(null);
+      setWeatherPermissionBlocked(false);
+    }
     try {
-      const { status, canAskAgain } =
-        await Location.requestForegroundPermissionsAsync();
+      const { status, canAskAgain } = auto
+        ? await Location.getForegroundPermissionsAsync()
+        : await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") {
         // On web, expo-location's polyfill only re-prompts when the browser
         // permission is still "prompt" (never asked) - once the browser
@@ -133,7 +139,7 @@ export default function HomeScreen() {
       if (!(await Location.hasServicesEnabledAsync())) {
         // On Android, pop the system "Turn on location?" dialog right away so
         // the user can switch GPS on with one tap instead of visiting Settings.
-        if (Platform.OS === "android") {
+        if (Platform.OS === "android" && !auto) {
           try {
             await Location.enableNetworkProviderAsync();
           } catch {
@@ -207,13 +213,19 @@ export default function HomeScreen() {
       });
       const list = getWeatherWarnings(json.hourly, checkedAt);
       setWarnings(list ? { list, checkedAt } : null);
+      setWeatherError(null);
+      setWeatherPermissionBlocked(false);
       gotForecast = true;
     } catch (error) {
       console.warn("Error fetching weather:", error);
       setWeatherError("Couldn't load weather");
     } finally {
-      // Old warnings would describe hours that have passed.
-      if (!gotForecast) setWarnings(null);
+      // Old warnings, and the old chance of rain, would describe hours that
+      // have passed.
+      if (!gotForecast) {
+        setWarnings(null);
+        setWeather((prev) => (prev?.rain ? { ...prev, rain: null } : prev));
+      }
       setWeatherLoading(false);
     }
   }, []);
@@ -245,7 +257,8 @@ export default function HomeScreen() {
       loadLatestReport();
       const refreshStaleWeather = () => {
         if (Date.now() - weatherRequestedAt.current > WEATHER_MAX_AGE_MS) {
-          fetchWeather();
+          // Only the first one may ask for permission.
+          fetchWeather({ auto: weatherRequestedAt.current > 0 });
         }
       };
       refreshStaleWeather();
@@ -259,6 +272,12 @@ export default function HomeScreen() {
     await Promise.all([fetchWeather(), loadLatestReport()]);
     setRefreshing(false);
   };
+
+  // The chance of rain and the warnings come from different forecast models,
+  // so a low chance must not say "No rain" above a heavy-rain warning.
+  const rainWarned = Boolean(
+    warnings?.list.some((w) => w.kind === "rain" || w.kind === "thunderstorm"),
+  );
 
   const getInitials = (name: string) => {
     return name
@@ -492,7 +511,7 @@ export default function HomeScreen() {
                   <Text
                     style={[
                       styles.weatherDetail,
-                      weather.rain.likely && styles.weatherRain,
+                      (weather.rain.likely || rainWarned) && styles.weatherRain,
                     ]}
                   >
                     {weather.rain.likely
@@ -501,7 +520,9 @@ export default function HomeScreen() {
                         )
                           .toLocaleTimeString("en-US", { hour: "numeric" })
                           .replace(/\s/g, " ")}`
-                      : "No rain expected"}
+                      : rainWarned
+                        ? "Rain possible"
+                        : "No rain expected"}
                   </Text>
                 ) : null}
               </>

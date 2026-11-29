@@ -25,7 +25,12 @@ import { HAS_BACKEND, postToBackend } from "../config/api";
 import { db } from "../config/firebase";
 import { AGENCIES, type Agency } from "../constants/agencies";
 import { INCIDENT_CATEGORIES } from "../constants/incidentCategories";
-import { INJURY_LEVELS } from "../constants/injuryLevels";
+import {
+  INCIDENT_LEVELS,
+  type IncidentLevelKey,
+  levelOfCategory,
+} from "../constants/incidentLevels";
+import { injuryLevelsFor } from "../constants/injuryLevels";
 import { useAuth } from "../contexts/AuthContext";
 import { subscribeToActiveAgencies } from "../services/firestoreService";
 import { showAlert } from "../utils/crossPlatformAlert";
@@ -280,7 +285,15 @@ export default function CaptureIncidentScreen() {
   // where it is the only description of what happened.
   const [details, setDetails] = useState("");
   const isOtherCategory = category === "Other";
-  const [injuryLevel, setInjuryLevel] = useState("");
+  // "Other" has no level of its own, so the reporter chooses one.
+  const [otherLevel, setOtherLevel] = useState<IncidentLevelKey | null>(null);
+  const incidentLevel = isOtherCategory
+    ? otherLevel
+    : levelOfCategory(selectedAgency, category);
+  const [pickedInjury, setInjuryLevel] = useState("");
+  // "Unknown" is only for some incidents: switching to another one asks again.
+  const injuryOptions = injuryLevelsFor(category);
+  const injuryLevel = injuryOptions.includes(pickedInjury) ? pickedInjury : "";
 
   useEffect(() => {
     // Firebase Auth restores the session asynchronously on app start, so
@@ -795,7 +808,7 @@ export default function CaptureIncidentScreen() {
     injuryLevel &&
     selectedAgency &&
     category &&
-    (!isOtherCategory || details.trim()),
+    (!isOtherCategory || (details.trim() && otherLevel)),
   );
   const isUploading = submittingAgency !== null;
   // The button's `disabled` only applies after a re-render, so a quick double
@@ -813,9 +826,23 @@ export default function CaptureIncidentScreen() {
       locationSource === "adjusted",
   );
 
+  // Whether this is the page on screen. The reporter can leave while a report
+  // is still sending; when it finishes, going back would then close whatever
+  // page they went to.
+  const onScreen = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      onScreen.current = true;
+      return () => {
+        onScreen.current = false;
+      };
+    }, []),
+  );
+
   // Back to where the reporter came from, or Home when this page was opened
   // directly (a browser refresh, say) and there is nothing to go back to.
   const leavePage = useCallback(() => {
+    if (!onScreen.current) return;
     if (router.canGoBack()) router.back();
     else router.replace("/home");
   }, [router]);
@@ -833,21 +860,31 @@ export default function CaptureIncidentScreen() {
   }, [hasUserInput, leavePage]);
 
   // Android's back button asks before leaving, while this page is on screen.
-  // During an upload it does nothing: leaving then would make the finished
-  // upload's "go back" step leave the page the reporter went to instead.
+  // During an upload too: with no signal an upload waits for as long as it
+  // takes, and this page has no other way out.
   useFocusEffect(
     useCallback(() => {
       const subscription = BackHandler.addEventListener(
         "hardwareBackPress",
         () => {
-          if (isUploading) return true;
+          if (isUploading) {
+            showAlert(
+              "Still sending your report",
+              "It keeps sending if you leave this page, as long as the app stays open.",
+              [
+                { text: "Stay", style: "cancel" },
+                { text: "Leave", onPress: leavePage },
+              ],
+            );
+            return true;
+          }
           if (!hasUserInput) return false;
           confirmLeave();
           return true;
         },
       );
       return () => subscription.remove();
-    }, [isUploading, hasUserInput, confirmLeave]),
+    }, [isUploading, hasUserInput, confirmLeave, leavePage]),
   );
 
   // Reads the recorded or picked video and saves it in Firestore (see
@@ -903,9 +940,10 @@ export default function CaptureIncidentScreen() {
       const missingFields = [
         !video ? "video" : null,
         !hasLocation ? "location (tap Search My Location)" : null,
-        !injuryLevel ? "injury level" : null,
         !selectedAgency ? "agency" : null,
         !category ? "incident" : null,
+        isOtherCategory && !otherLevel ? "incident level" : null,
+        !injuryLevel ? "injury level" : null,
         isOtherCategory && !details.trim() ? "incident description" : null,
       ].filter(Boolean);
 
@@ -952,6 +990,8 @@ export default function CaptureIncidentScreen() {
         // The Details text, for any incident. The admin report page, map,
         // new-report alert and exports already show `description`.
         ...(details.trim() ? { description: details.trim() } : {}),
+        // How serious the incident is, for the admins' badge.
+        incidentLevel,
         injuryLevel,
         location: location.trim(),
         coordinates,
@@ -1006,7 +1046,9 @@ export default function CaptureIncidentScreen() {
         `We couldn't submit the incident report.${errorMessage}${errorCode ? `\n(${errorCode})` : ""}`,
         [
           { text: "Cancel", style: "cancel" },
-          { text: "Retry", onPress: () => uploadIncident() },
+          // Once this attempt has fully ended: the browser's box answers right
+          // here, while submitInFlight would still turn the retry away.
+          { text: "Retry", onPress: () => setTimeout(() => uploadIncident(), 0) },
         ],
       );
     } finally {
@@ -1184,15 +1226,6 @@ export default function CaptureIncidentScreen() {
           ) : null}
         </View>
 
-        <DropdownField
-          label="Injury Level"
-          value={injuryLevel}
-          placeholder="Select injury level..."
-          options={[...INJURY_LEVELS]}
-          onSelect={setInjuryLevel}
-          isDark={isDark}
-        />
-
         {/* Every agency is listed so citizens can see who exists; ones with no
             admin watching the inbox yet are greyed out and can't be picked. */}
         <DropdownField
@@ -1227,6 +1260,31 @@ export default function CaptureIncidentScreen() {
             isDark={isDark}
           />
         ) : null}
+
+        {selectedAgency && isOtherCategory ? (
+          <DropdownField
+            label="Incident Level"
+            value={INCIDENT_LEVELS.find((l) => l.key === otherLevel)?.choice ?? ""}
+            placeholder="Select how serious it is..."
+            options={INCIDENT_LEVELS.map((l) => l.choice)}
+            onSelect={(choice) =>
+              setOtherLevel(
+                INCIDENT_LEVELS.find((l) => l.choice === choice)?.key ?? null,
+              )
+            }
+            isDark={isDark}
+          />
+        ) : null}
+
+        {/* After the incident, which decides whether "Unknown" is offered. */}
+        <DropdownField
+          label="Injury Level"
+          value={injuryLevel}
+          placeholder="Select injury level..."
+          options={injuryOptions}
+          onSelect={setInjuryLevel}
+          isDark={isDark}
+        />
 
         <View style={styles.detailsGroup}>
           <Text style={styles.detailsLabel}>

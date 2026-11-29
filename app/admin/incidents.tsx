@@ -16,8 +16,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { IncidentLevelBadge } from "../../components/IncidentLevelBadge";
 import { AGENCIES, AGENCY_COLORS, type Agency } from "../../constants/agencies";
 import { INCIDENT_CATEGORIES } from "../../constants/incidentCategories";
+import { incidentLevelOf } from "../../constants/incidentLevels";
+import { injuryLabel } from "../../constants/injuryLevels";
 import { useAuth } from "../../contexts/AuthContext";
 import { getIncidentsByAgency } from "../../services/firestoreService";
 import { getIncidentVideoUrlCandidates } from "../../utils/incidentVideo";
@@ -37,6 +40,7 @@ type Incident = {
   situation?: string;
   description?: string;
   injuryLevel?: string;
+  incidentLevel?: string | null;
   category?: string;
   location?: string;
   status?: string;
@@ -280,8 +284,13 @@ export default function AdminIncidentsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<string>(
-    params.status || "all",
+  // The side menu's Pending / In Progress / Resolved links open this list
+  // with ?status= (each tap opens a fresh copy of the list, so reading it
+  // once is enough). An unknown value shows everything rather than nothing.
+  const [statusFilter, setStatusFilter] = useState<string>(() =>
+    (STATUS_FILTERS as readonly string[]).includes(params.status ?? "")
+      ? (params.status as string)
+      : "all",
   );
 
   const loadIncidents = useCallback(
@@ -512,6 +521,9 @@ export default function AdminIncidentsScreen() {
       fontWeight: "700",
       textTransform: "uppercase",
     },
+    levelBadge: {
+      marginBottom: 8,
+    },
     metaText: {
       fontSize: 13,
       color: isDark ? "#aaa" : "#666",
@@ -553,7 +565,9 @@ export default function AdminIncidentsScreen() {
     },
   });
 
-  const renderIncident = ({ item }: { item: Incident }) => (
+  const renderIncident = ({ item }: { item: Incident }) => {
+    const level = incidentLevelOf(item);
+    return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={styles.situation}>
@@ -590,11 +604,18 @@ export default function AdminIncidentsScreen() {
           </View>
         </View>
       </View>
+      {level ? (
+        <IncidentLevelBadge
+          level={level}
+          isDark={isDark}
+          style={styles.levelBadge}
+        />
+      ) : null}
       <Text style={styles.metaText}>
         Reporter: {item.userEmail || "Unknown"}
       </Text>
       {item.injuryLevel ? (
-        <Text style={styles.metaText}>Injury: {item.injuryLevel}</Text>
+        <Text style={styles.metaText}>Injury: {injuryLabel(item.injuryLevel)}</Text>
       ) : null}
       <Text style={styles.metaText}>
         Location: {item.location || "Not provided"}
@@ -630,13 +651,14 @@ export default function AdminIncidentsScreen() {
         </TouchableOpacity>
       </View>
     </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <View style={styles.headerRow}>
-          <Text style={styles.headerTitle}>Notifications</Text>
+          <Text style={styles.headerTitle}>Incident Reports</Text>
         </View>
 
         {loadError && (

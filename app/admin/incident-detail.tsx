@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -13,8 +13,16 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { IncidentLevelBadge } from "../../components/IncidentLevelBadge";
 import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
 import { LocationMap } from "../../components/LocationMap";
+import {
+  StatusChangeDialog,
+  type StatusChoice,
+  type StatusSaveResult,
+} from "../../components/StatusChangeDialog";
+import { incidentLevelOf } from "../../constants/incidentLevels";
+import { injuryLabel } from "../../constants/injuryLevels";
 import { useAuth } from "../../contexts/AuthContext";
 import {
   addIncidentComment,
@@ -55,6 +63,7 @@ type Incident = {
   situation?: string;
   description?: string;
   injuryLevel?: string;
+  incidentLevel?: string | null;
   category?: string;
   location?: string;
   status?: string;
@@ -151,41 +160,50 @@ export default function IncidentDetailScreen() {
 
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  // The status the admin tapped, asked about in a pop-up in the middle of
+  // the screen before it's saved.
+  const [statusTarget, setStatusTarget] = useState<StatusChoice | null>(null);
+  // A slow save can outlive the pop-up; its result is then shown on its own.
+  const statusDialogOpen = useRef(false);
+  const closeStatusDialog = () => {
+    statusDialogOpen.current = false;
+    setStatusTarget(null);
+  };
+
   const handleStatusUpdate = (newStatus: string) => {
     if (!incident || updatingStatus) return;
+    const option = STATUS_OPTIONS.find((o) => o.key === newStatus);
+    if (!option) return;
+    statusDialogOpen.current = true;
+    setStatusTarget(option);
+  };
+
+  const saveStatus = async (): Promise<StatusSaveResult> => {
+    if (!incident || !statusTarget) return "failed";
     const incidentId = incident.id;
-    showAlert(
-      "Update Status",
-      `Change status to "${newStatus.replace("_", " ")}"?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Confirm",
-          onPress: async () => {
-            setUpdatingStatus(true);
-            const result = await updateIncidentStatus(incidentId, newStatus);
-            setUpdatingStatus(false);
-            if (result.success) {
-              // Show the new status right away instead of reloading the
-              // whole page behind a spinner.
-              setIncident((prev) =>
-                prev && prev.id === incidentId
-                  ? { ...prev, status: newStatus }
-                  : prev,
-              );
-              if (result.notified === false) {
-                showAlert(
-                  "Status Updated",
-                  "The status was saved, but the reporter couldn't be notified.",
-                );
-              }
-            } else {
-              showAlert("Error", "Failed to update status. Please try again.");
-            }
-          },
-        },
-      ],
+    const newStatus = statusTarget.key;
+    setUpdatingStatus(true);
+    const result = await updateIncidentStatus(incidentId, newStatus);
+    setUpdatingStatus(false);
+    if (!result.success) {
+      if (!statusDialogOpen.current) {
+        showAlert(
+          "Couldn't update status",
+          "Nothing was changed. Check your internet connection and try again.",
+        );
+      }
+      return "failed";
+    }
+    // Show the new status right away instead of reloading the whole page
+    // behind a spinner.
+    setIncident((prev) =>
+      prev && prev.id === incidentId ? { ...prev, status: newStatus } : prev,
     );
+    if (result.notified !== false) return "saved";
+    if (!statusDialogOpen.current) {
+      showAlert("Status updated", "The reporter couldn't be notified.");
+    }
+    return "saved-not-notified";
   };
 
   const handleComment = async () => {
@@ -213,6 +231,7 @@ export default function IncidentDetailScreen() {
     // Match on the first word so "Minor (First Aid)" etc. from INJURY_LEVELS
     // hit the same colors as older plain values like "minor".
     switch (level?.toLowerCase().split(/[\s(]/)[0]) {
+      case "dead":
       case "fatality":
       case "critical":
       case "serious":
@@ -223,6 +242,8 @@ export default function IncidentDetailScreen() {
       case "minor":
       case "mild":
         return { bg: "#FFD60A20", text: "#FFD60A", label: level };
+      case "unknown":
+        return { bg: "#8E8E9330", text: isDark ? "#aeaeb2" : "#636366", label: level };
       default:
         return {
           bg: "#34C75920",
@@ -583,7 +604,11 @@ export default function IncidentDetailScreen() {
     );
   }
 
-  const injuryBadge = getInjuryBadge(incident.injuryLevel);
+  const injuryBadge = getInjuryBadge(injuryLabel(incident.injuryLevel));
+  const incidentLevel = incidentLevelOf(incident);
+  const currentStatusLabel =
+    STATUS_OPTIONS.find((o) => o.key === (incident.status || "pending"))
+      ?.label ?? "Pending";
   const locationText =
     (needsAddress && addressForPoint) || incident.location || "Not provided";
 
@@ -744,6 +769,25 @@ export default function IncidentDetailScreen() {
               </View>
             </View>
 
+            {incidentLevel ? (
+              <View style={styles.infoRow}>
+                <Ionicons
+                  name="flag-outline"
+                  size={18}
+                  color="#007AFF"
+                  style={styles.infoIcon}
+                />
+                <View>
+                  <Text style={styles.infoLabel}>Incident Level</Text>
+                  <IncidentLevelBadge
+                    level={incidentLevel}
+                    isDark={isDark}
+                    style={{ marginTop: 2 }}
+                  />
+                </View>
+              </View>
+            ) : null}
+
             {incident.injuryLevel ? (
               <View style={styles.infoRow}>
                 <Ionicons
@@ -873,6 +917,18 @@ export default function IncidentDetailScreen() {
           </View>
         </View>
       </ScrollView>
+
+      {statusTarget ? (
+        <StatusChangeDialog
+          key={statusTarget.key}
+          target={statusTarget}
+          currentLabel={currentStatusLabel}
+          hasReporter={Boolean(incident.userId)}
+          isDark={isDark}
+          onSave={saveStatus}
+          onClose={closeStatusDialog}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }

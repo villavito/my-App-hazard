@@ -5,7 +5,7 @@ import { Platform } from "react-native";
 import * as XLSX from "xlsx";
 import { AGENCIES } from "../constants/agencies";
 import { INCIDENT_STATUSES } from "../constants/incidentStatus";
-import { INJURY_LEVELS } from "../constants/injuryLevels";
+import { injuryLabel, INJURY_LEVELS, UNKNOWN_INJURY } from "../constants/injuryLevels";
 // Report generation for the admin Reports screen: summarizes the incidents in
 // a period and exports them as a PDF or an Excel workbook, each with the
 // summary breakdowns and the incident list.
@@ -173,8 +173,8 @@ export function summarizeIncidents(
     })),
     byCategory,
     byInjury: orderedRows(
-      countBy(incidents, (i) => i.injuryLevel),
-      [...INJURY_LEVELS, NOT_SPECIFIED],
+      countBy(incidents, (i) => injuryLabel(i.injuryLevel)),
+      [...INJURY_LEVELS, UNKNOWN_INJURY, NOT_SPECIFIED],
     ),
     byAgency: orderedRows(
       countBy(incidents, (i) => i.involvedAgency),
@@ -262,7 +262,7 @@ export function buildReportHtml(
       (i) => `<tr>
         <td>${escapeHtml(formatDateTime(i.createdAt?.toDate?.()))}</td>
         <td>${escapeHtml(i.category || i.situation || NOT_SPECIFIED)}</td>
-        <td>${escapeHtml(i.injuryLevel || NOT_SPECIFIED)}</td>
+        <td>${escapeHtml(injuryLabel(i.injuryLevel) || NOT_SPECIFIED)}</td>
         <td>${escapeHtml(i.location || "Not provided")}</td>
         <td>${escapeHtml(i.involvedAgency || "")}</td>
         <td>${escapeHtml(statusLabel(i.status))}</td>
@@ -406,7 +406,7 @@ export function buildReportXlsx(
       i.createdAt?.toDate?.() ?? null,
       i.category || i.situation || NOT_SPECIFIED,
       i.description || "",
-      i.injuryLevel || NOT_SPECIFIED,
+      injuryLabel(i.injuryLevel) || NOT_SPECIFIED,
       i.location || "Not provided",
       i.involvedAgency || "",
       statusLabel(i.status),

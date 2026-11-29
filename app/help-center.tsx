@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -39,7 +38,6 @@ const FAQS = [
 export default function HelpCenterScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const router = useRouter();
   const [search, setSearch] = useState('');
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
@@ -48,9 +46,6 @@ export default function HelpCenterScreen() {
     header: {
       flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16,
       paddingTop: 16, paddingBottom: 12, backgroundColor: isDark ? '#1a1a1a' : '#fff',
-    },
-    backButton: {
-      padding: 8, borderRadius: 8, backgroundColor: isDark ? '#2a2a2a' : '#f0f0f0', marginRight: 12,
     },
     headerTitle: { fontSize: 20, fontWeight: '700', color: isDark ? '#fff' : '#000' },
     content: { padding: 20 },
@@ -94,9 +89,6 @@ export default function HelpCenterScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Ionicons name="arrow-back" size={22} color={isDark ? '#fff' : '#000'} />
-        </TouchableOpacity>
         <Text style={styles.headerTitle}>Help Center</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -140,7 +132,6 @@ export default function HelpCenterScreen() {
           <Text style={styles.contactText}>
             Email: <Text style={styles.contactLink}>support@incidentapp.com</Text>
           </Text>
-          <Text style={styles.contactText}>Response time: Within 24 hours</Text>
         </View>
       </ScrollView>
     </SafeAreaView>

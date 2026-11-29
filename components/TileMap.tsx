@@ -333,7 +333,8 @@ type TileMapProps = {
   userLocation?: Coordinates | null;
   /**
    * Moves the map to show all these points, above `bottomInset`, each time
-   * `key` changes - e.g. when a route comes in.
+   * `key` changes - e.g. when a route comes in. Going back to null and then
+   * to the same key counts as a change.
    */
   fitTo?: { key: string; points: Coordinates[] } | null;
   isDark?: boolean;
@@ -364,6 +365,9 @@ export function TileMap({
   if (fitTo && fitTo.key !== fittedKey && camera && size.width > 0) {
     setFittedKey(fitTo.key);
     setCamera(cameraAbove({ fit: fitTo.points }, size.width, size.height, bottomInset));
+  } else if (!fitTo && fittedKey !== null) {
+    // Directions were hidden: asking for the same ones again moves the map.
+    setFittedKey(null);
   }
   const containerRef = useRef<ComponentRef<typeof View>>(null);
   // Copies of state for the web wheel listener, which outlives renders.

@@ -75,6 +75,8 @@ export default function NotificationDetailScreen() {
     markNotificationRead(notification.id).then(refreshUnreadBadges);
   };
 
+  const agencyShort = notification?.agency ? agencyShortName(notification.agency) : null;
+
   const getStatusStyle = (status?: string) => {
     switch (status) {
       case 'resolved':
@@ -244,12 +246,12 @@ export default function NotificationDetailScreen() {
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.senderRow}>
             <View style={[styles.avatar, { backgroundColor: agencyColor(notification.agency) }]}>
-              {notification.agency ? (
+              {agencyShort ? (
                 <Text
-                  style={[styles.avatarText, notification.agency.length > 4 && { fontSize: 10 }]}
+                  style={[styles.avatarText, agencyShort.length > 4 && { fontSize: 10 }]}
                   numberOfLines={1}
                 >
-                  {agencyShortName(notification.agency)}
+                  {agencyShort}
                 </Text>
               ) : (
                 <Ionicons name="shield-checkmark-outline" size={24} color="#fff" />
@@ -275,7 +277,9 @@ export default function NotificationDetailScreen() {
           <View style={styles.actions}>
             <TouchableOpacity
               style={[styles.actionButton, styles.reportsButton]}
-              onPress={() => router.push('/my-reports')}
+              // Back to the tabs already open underneath: a push would stack
+              // a second copy of the whole tab bar on top of this message.
+              onPress={() => router.dismissTo('/my-reports')}
             >
               <Ionicons name="document-text-outline" size={18} color="#2196F3" />
               <Text style={styles.markReadButtonText}>View my reports</Text>

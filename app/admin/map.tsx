@@ -4,6 +4,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -16,7 +18,10 @@ import {
   type MapStartView,
   TileMap,
 } from "../../components/TileMap";
+import { IncidentLevelBadge } from "../../components/IncidentLevelBadge";
 import { AGENCIES, AGENCY_COLORS, type Agency } from "../../constants/agencies";
+import { incidentLevelOf } from "../../constants/incidentLevels";
+import { injuryLabel } from "../../constants/injuryLevels";
 import {
   INCIDENT_STATUSES,
   type IncidentStatusKey,
@@ -55,6 +60,7 @@ type MapIncident = {
   location?: string;
   status?: string;
   involvedAgency?: string;
+  incidentLevel?: string | null;
   injuryLevel?: string;
   coordinates?: Coordinates | null;
   latitude?: number;
@@ -79,8 +85,10 @@ type Directions =
       stage: "ready";
       from: Coordinates;
       accuracy: number | null;
-      /** null: no road route was found. */
+      /** null: no road route - see routeFailed for why. */
       route: DrivingRoute | null;
+      /** The route couldn't be asked for (offline, say), not "there is none". */
+      routeFailed: boolean;
     }
   | { incidentId: string; stage: "no-location"; reason: "denied" | "unavailable" };
 
@@ -144,7 +152,7 @@ export default function IncidentMapScreen() {
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const { user, userRole } = useAuth();
 
-  // Same scoping as the Notifications inbox: super admins see every agency,
+  // Same scoping as the Incident Reports list: super admins see every agency,
   // an agency admin only their own, and an admin with no agency nothing.
   const isSuperAdmin = userRole?.role === "super_admin";
   const restrictedAgency = userRole?.agency;
@@ -294,6 +302,7 @@ export default function IncidentMapScreen() {
     (reporterProfile === undefined && reporterId ? "Loading..." : null);
   const reporterPhone = reporterProfile?.phoneNumber ?? null;
 
+  const level = current ? incidentLevelOf(current.incident) : null;
   const created = current?.incident.createdAt?.toDate?.();
   const locationNote =
     current?.incident.locationSource === "adjusted"
@@ -336,9 +345,16 @@ export default function IncidentMapScreen() {
     }
     const from = position.coords;
     setDirections({ incidentId, stage: "routing", from, accuracy: position.accuracy });
-    const route = await fetchDrivingRoute(from, coords);
+    const result = await fetchDrivingRoute(from, coords);
     if (!isLatest()) return;
-    setDirections({ incidentId, stage: "ready", from, accuracy: position.accuracy, route });
+    setDirections({
+      incidentId,
+      stage: "ready",
+      from,
+      accuracy: position.accuracy,
+      route: result.ok ? result.route : null,
+      routeFailed: !result.ok && result.reason === "failed",
+    });
   };
 
   const trip = current && directions?.incidentId === current.incident.id ? directions : null;
@@ -389,14 +405,22 @@ export default function IncidentMapScreen() {
       tripSub = `By car from your location, without traffic.${rough}`;
     } else {
       tripMain = `${formatDistance(straightLineDistance(trip.from, current.coords))} away`;
-      tripSub = `In a straight line - no road route was found. Google Maps or Waze can still guide you.${rough}`;
+      tripSub = `In a straight line - ${
+        trip.routeFailed
+          ? "the road route couldn't be loaded right now"
+          : "no road route was found"
+      }. Google Maps or Waze can still guide you.${rough}`;
     }
   } else if (trip?.stage === "no-location") {
     tripMain =
       trip.reason === "denied" ? "Location access is off" : "Couldn't find your location";
     tripSub =
       trip.reason === "denied"
-        ? "Allow location for this site to see the route from you. Google Maps and Waze still work."
+        ? `${
+            Platform.OS === "web"
+              ? "Allow location for this site"
+              : "Allow location for this app in your phone's settings"
+          } to see the route from you. Google Maps and Waze still work.`
         : "Google Maps and Waze can still guide you there.";
   }
 
@@ -543,6 +567,8 @@ export default function IncidentMapScreen() {
       bottom: 26 + insets.bottom,
       alignSelf: "center",
       maxWidth: 520,
+      // Never taller than the map: on a small screen the details scroll.
+      maxHeight: "90%",
       marginHorizontal: "auto",
       backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
       borderRadius: 16,
@@ -580,7 +606,11 @@ export default function IncidentMapScreen() {
       padding: 4,
     },
     details: {
+      flexGrow: 0,
+      flexShrink: 1,
       marginTop: 10,
+    },
+    detailsContent: {
       gap: 7,
     },
     detailRow: {
@@ -709,12 +739,15 @@ export default function IncidentMapScreen() {
     label: string,
     value: string,
     extra?: ReactNode,
+    maxLines?: number,
   ) => (
     <View style={styles.detailRow}>
       <Ionicons name={icon} size={15} color="#007AFF" style={styles.detailIcon} />
       <Text style={styles.detailLabel}>{label}</Text>
       <View style={styles.detailValueBox}>
-        <Text style={styles.detailValue}>{value}</Text>
+        <Text style={styles.detailValue} numberOfLines={maxLines}>
+          {value}
+        </Text>
         {extra}
       </View>
     </View>
@@ -823,6 +856,7 @@ export default function IncidentMapScreen() {
                       <Text style={styles.badgeText}>{current.incident.involvedAgency}</Text>
                     </View>
                   ) : null}
+                  {level ? <IncidentLevelBadge level={level} isDark={isDark} /> : null}
                 </View>
               </View>
               <TouchableOpacity
@@ -838,7 +872,10 @@ export default function IncidentMapScreen() {
               </TouchableOpacity>
             </View>
 
-            <View style={styles.details}>
+            <ScrollView
+              style={styles.details}
+              contentContainerStyle={styles.detailsContent}
+            >
               {detailRow(
                 "person-outline",
                 "Reported by",
@@ -873,15 +910,27 @@ export default function IncidentMapScreen() {
                       : "Unknown",
                   )}
                   {current.incident.injuryLevel
-                    ? detailRow("medkit-outline", "Injury", current.incident.injuryLevel)
+                    ? detailRow(
+                        "medkit-outline",
+                        "Injury",
+                        injuryLabel(current.incident.injuryLevel),
+                      )
                     : null}
+                  {/* Up to 500 characters: the start here, so the card doesn't
+                      cover the map, and all of it under Open report. */}
                   {current.incident.description
-                    ? detailRow("document-text-outline", "Details", current.incident.description)
+                    ? detailRow(
+                        "document-text-outline",
+                        "Details",
+                        current.incident.description,
+                        undefined,
+                        4,
+                      )
                     : null}
                 </>
               )}
               {detailRow("location-outline", "Location", `${address}${locationNote}`)}
-            </View>
+            </ScrollView>
 
             {trip ? (
               <View style={styles.routeBox} accessibilityLiveRegion="polite">

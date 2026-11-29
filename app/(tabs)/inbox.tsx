@@ -4,6 +4,7 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Platform,
   RefreshControl,
   StyleSheet,
   Text,
@@ -115,13 +116,22 @@ export default function InboxScreen() {
   };
 
   const openMessage = (item: AgencyMessage) => {
-    if (!item.read) {
-      setMessages((prev) => prev.map((m) => (m.id === item.id ? { ...m, read: true } : m)));
-    }
+    // Saved here, not only by the message page once it has loaded: coming
+    // straight back reloads this list, which would show it unread again.
+    if (!item.read) markAsRead(item.id);
     router.push({ pathname: '/notification-detail', params: { id: item.id } });
   };
 
   const handleLongPress = (item: AgencyMessage) => {
+    // The browser's own box has only OK and Cancel, so it can't offer both
+    // choices. Opening a message already marks it read.
+    if (Platform.OS === 'web') {
+      showAlert(agencyName(item.agency), 'Delete this message?', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => removeMessage(item.id) },
+      ]);
+      return;
+    }
     showAlert(agencyName(item.agency), 'What would you like to do with this message?', [
       ...(!item.read
         ? [{ text: 'Mark as read', onPress: () => markAsRead(item.id) }]
@@ -310,6 +320,7 @@ export default function InboxScreen() {
 
   const renderMessage = ({ item }: { item: AgencyMessage }) => {
     const unread = !item.read;
+    const shortName = item.agency ? agencyShortName(item.agency) : null;
     return (
       <TouchableOpacity
         style={[styles.messageItem, unread && styles.messageItemUnread]}
@@ -318,12 +329,12 @@ export default function InboxScreen() {
         activeOpacity={0.8}
       >
         <View style={[styles.avatar, { backgroundColor: agencyColor(item.agency) }]}>
-          {item.agency ? (
+          {shortName ? (
             <Text
-              style={[styles.avatarText, item.agency.length > 4 && { fontSize: 9 }]}
+              style={[styles.avatarText, shortName.length > 4 && { fontSize: 9 }]}
               numberOfLines={1}
             >
-              {agencyShortName(item.agency)}
+              {shortName}
             </Text>
           ) : (
             <Ionicons name="shield-checkmark-outline" size={22} color="#fff" />

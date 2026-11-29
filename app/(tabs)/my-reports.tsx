@@ -14,6 +14,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AGENCY_COLORS } from "../../constants/agencies";
 import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
+import { injuryLabel } from "../../constants/injuryLevels";
 import { useAuth } from "../../contexts/AuthContext";
 import { deleteIncidentReport, getUserIncidents } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
@@ -255,7 +256,7 @@ export default function MyReportsScreen() {
         </View>
       </View>
       {item.injuryLevel ? (
-        <Text style={styles.meta}>Injury: {item.injuryLevel}</Text>
+        <Text style={styles.meta}>Injury: {injuryLabel(item.injuryLevel)}</Text>
       ) : null}
       {/* Without a category the title already shows the description. */}
       {item.category && item.description ? (

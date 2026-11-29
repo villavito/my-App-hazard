@@ -39,12 +39,6 @@ export default function ChangePasswordScreen() {
       paddingBottom: 12,
       backgroundColor: isDark ? "#1a1a1a" : "#fff",
     },
-    backButton: {
-      padding: 8,
-      borderRadius: 8,
-      backgroundColor: isDark ? "#2a2a2a" : "#f0f0f0",
-      marginRight: 12,
-    },
     headerTitle: {
       fontSize: 20,
       fontWeight: "700",
@@ -200,16 +194,6 @@ export default function ChangePasswordScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <Ionicons
-            name="arrow-back"
-            size={22}
-            color={isDark ? "#fff" : "#000"}
-          />
-        </TouchableOpacity>
         <Text style={styles.headerTitle}>Change Password</Text>
       </View>
 

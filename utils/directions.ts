@@ -27,6 +27,32 @@ const ROUTING_URL =
 const ROUTE_TIMEOUT_MS = 15000;
 const POSITION_TIMEOUT_MS = 20000;
 
+/** What came back for a road route: one, none, or no answer at all. */
+export type DrivingRouteResult =
+  | { ok: true; route: DrivingRoute }
+  | { ok: false; reason: "no-route" | "failed" };
+
+/** A fresh GPS fix on a phone, given up on after POSITION_TIMEOUT_MS. */
+async function currentPosition() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+        mayShowUserSettingsDialog: true,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Timed out waiting for a GPS fix")),
+          POSITION_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * This device's position now. Quicker than getPreciseLocation (which waits
  * for GPS to settle, for reports): a start point for a drive needn't be
@@ -67,10 +93,7 @@ export async function getDevicePosition(): Promise<DevicePosition> {
     }).catch(() => null);
     const position =
       recent ??
-      (await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-        mayShowUserSettingsDialog: true,
-      }));
+      (await currentPosition());
     const { latitude, longitude, accuracy } = position.coords;
     return {
       ok: true,
@@ -82,11 +105,15 @@ export async function getDevicePosition(): Promise<DevicePosition> {
   }
 }
 
-/** The fastest road route by car, or null if none was found. */
+// How the router says there is no road between (or near) the two points. It
+// sends these with an HTTP 400, so they must be told apart from real errors.
+const NO_ROUTE_CODES = new Set(["NoRoute", "NoSegment"]);
+
+/** The fastest road route by car. */
 export async function fetchDrivingRoute(
   from: Coordinates,
   to: Coordinates,
-): Promise<DrivingRoute | null> {
+): Promise<DrivingRouteResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ROUTE_TIMEOUT_MS);
   try {
@@ -97,9 +124,9 @@ export async function fetchDrivingRoute(
       headers: OSM_REQUEST_HEADERS,
       signal: controller.signal,
     });
-    if (!response.ok) return null;
     const data = await response.json();
-    const route = data?.code === "Ok" ? data.routes?.[0] : null;
+    if (NO_ROUTE_CODES.has(data?.code)) return { ok: false, reason: "no-route" };
+    const route = response.ok && data?.code === "Ok" ? data.routes?.[0] : null;
     const points: unknown = route?.geometry?.coordinates;
     if (
       !route ||
@@ -108,19 +135,22 @@ export async function fetchDrivingRoute(
       !Array.isArray(points) ||
       points.length < 2
     ) {
-      return null;
+      return { ok: false, reason: "failed" };
     }
     return {
-      distance: route.distance,
-      duration: route.duration,
-      path: points.map(([longitude, latitude]: [number, number]) => ({
-        latitude,
-        longitude,
-      })),
+      ok: true,
+      route: {
+        distance: route.distance,
+        duration: route.duration,
+        path: points.map(([longitude, latitude]: [number, number]) => ({
+          latitude,
+          longitude,
+        })),
+      },
     };
   } catch (error) {
     console.warn("Couldn't get a driving route:", error);
-    return null;
+    return { ok: false, reason: "failed" };
   } finally {
     clearTimeout(timer);
   }

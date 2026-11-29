@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -10,11 +11,14 @@ import {
   View,
 } from "react-native";
 import { AGENCY_COLORS, type Agency } from "../constants/agencies";
+import { incidentLevelOf } from "../constants/incidentLevels";
+import { injuryLabel } from "../constants/injuryLevels";
 import {
   subscribeToNewIncidents,
   type NewIncidentAlert,
 } from "../services/firestoreService";
 import { useColorScheme } from "../utils/useColorScheme";
+import { IncidentLevelBadge } from "./IncidentLevelBadge";
 
 // Pops up over every admin page the moment a report arrives for the admin's
 // agency (every agency for super admins): a card with the report's details,
@@ -39,7 +43,13 @@ function summary(incident: NewIncidentAlert): string {
   const what = incident.description
     ? `${incident.category ?? "Other"} - ${incident.description}`
     : incident.category ?? "Incident";
-  return [what, incident.location || null, incident.injuryLevel || null]
+  const level = incidentLevelOf(incident);
+  return [
+    level ? `${level.label} level` : null,
+    what,
+    incident.location || null,
+    incident.injuryLevel ? `Injury: ${injuryLabel(incident.injuryLevel)}` : null,
+  ]
     .filter(Boolean)
     .join(" • ");
 }
@@ -168,6 +178,7 @@ export function NewReportAlert({ agencies, onNewReport }: Props) {
 
   const agencyColor =
     AGENCY_COLORS[incident.involvedAgency as Agency] ?? "#FF3B30";
+  const level = incidentLevelOf(incident);
   const reportedAt = incident.createdAt?.toDate?.();
   const colors = {
     card: isDark ? "#1c1c1e" : "#fff",
@@ -198,16 +209,22 @@ export function NewReportAlert({ agencies, onNewReport }: Props) {
                 : ""}
             </Text>
           </View>
+          {level ? <IncidentLevelBadge level={level} isDark={isDark} /> : null}
         </View>
 
-        <View style={[styles.details, { borderColor: colors.line }]}>
+        {/* Scrolls when a long description wouldn't fit, so the buttons below
+            always stay on screen. */}
+        <ScrollView
+          style={[styles.details, { borderColor: colors.line }]}
+          contentContainerStyle={styles.detailsContent}
+        >
           <Detail label="Incident" color={colors}>
             {incident.description
               ? `${incident.category ?? "Other"} - ${incident.description}`
               : incident.category || "Not specified"}
           </Detail>
           <Detail label="Injury" color={colors}>
-            {incident.injuryLevel || "Not specified"}
+            {injuryLabel(incident.injuryLevel) || "Not specified"}
           </Detail>
           <Detail label="Location" color={colors}>
             {incident.location || "Not provided"}
@@ -215,7 +232,7 @@ export function NewReportAlert({ agencies, onNewReport }: Props) {
           <Detail label="Reported by" color={colors}>
             {incident.userEmail || "Anonymous"}
           </Detail>
-        </View>
+        </ScrollView>
 
         {queue.length > 1 ? (
           <Text style={[styles.more, { color: agencyColor }]}>
@@ -288,6 +305,7 @@ const styles = StyleSheet.create({
   card: {
     width: "100%",
     maxWidth: 420,
+    maxHeight: "100%",
     borderRadius: 16,
     borderTopWidth: 6,
     padding: 20,
@@ -317,9 +335,13 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   details: {
+    flexGrow: 0,
+    flexShrink: 1,
     marginTop: 16,
-    paddingTop: 12,
     borderTopWidth: 1,
+  },
+  detailsContent: {
+    paddingTop: 12,
     gap: 8,
   },
   detailRow: {
