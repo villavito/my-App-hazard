@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { StyleSheet, Text, View } from "react-native";
+import { dashboardColors } from "../constants/dashboardColors";
 import {
   WARNING_HOURS,
   type WarningLevel,
@@ -37,23 +38,32 @@ type Props = {
 
 // The Home screen's weather warnings for the next few hours, or an all-clear.
 export function WeatherWarningCard({ warnings, checkedAt, isDark }: Props) {
-  const textColor = isDark ? "#fff" : "#000";
-  const mutedColor = isDark ? "#888" : "#666";
+  const colors = dashboardColors(isDark);
+  const textColor = colors.text;
+  const mutedColor = colors.muted;
   const cardStyle = [
     styles.card,
-    { backgroundColor: isDark ? "#1a1a1a" : "#fff" },
+    { backgroundColor: colors.card, borderColor: colors.border },
   ];
 
   if (warnings.length === 0) {
     return (
       <View style={cardStyle}>
-        <View style={styles.row}>
-          <Ionicons name="checkmark-circle-outline" size={24} color="#34C759" />
+        <View style={styles.clearRow}>
+          <View
+            style={[styles.clearIcon, { backgroundColor: colors.successTint }]}
+          >
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={20}
+              color={colors.success}
+            />
+          </View>
           <View style={styles.rowText}>
-            <Text style={[styles.title, { color: textColor }]}>
+            <Text style={[styles.clearTitle, { color: textColor }]}>
               No weather warnings
             </Text>
-            <Text style={[styles.detail, { color: mutedColor }]}>
+            <Text style={[styles.clearDetail, { color: mutedColor }]}>
               No storm, heavy rain or extreme heat expected in the next{" "}
               {WARNING_HOURS} hours.
             </Text>
@@ -97,10 +107,31 @@ export function WeatherWarningCard({ warnings, checkedAt, isDark }: Props) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 14,
-    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
     gap: 8,
-    boxShadow: "0px 1px 3px rgba(0, 0, 0, 0.1)",
+  },
+  clearRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 14,
+  },
+  clearIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  clearTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  clearDetail: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 2,
   },
   row: {
     flexDirection: "row",

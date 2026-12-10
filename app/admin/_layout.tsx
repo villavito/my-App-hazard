@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { Stack, useRouter } from "expo-router";
 import {
-  Dimensions,
+  Stack,
+  useGlobalSearchParams,
+  usePathname,
+  useRouter,
+} from "expo-router";
+import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -18,17 +24,39 @@ import { useAuth } from "../../contexts/AuthContext";
 import { signOutUser } from "../../services/authService";
 import { countIncidentsWithStatus } from "../../services/firestoreService";
 import { onIncidentStatusChange } from "../../utils/incidentStatusEvents";
+import { reportStatusColor } from "../../utils/reportDisplay";
 // Not react-native's: that one left this header white on dark-mode phones.
 import { useColorScheme } from "../../utils/useColorScheme";
-
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-const SIDEBAR_WIDTH = SCREEN_WIDTH * 0.75;
 
 const INBOX_AGENCIES = AGENCIES;
 
 // The reports list's menu entry. It starts open, so its per-status links
 // show without an extra tap.
 const REPORTS_MENU = "Incident Reports";
+
+// From this window width the menu stays open beside the page (the header's
+// menu button hides and shows it); below it, it slides over the page.
+const PIN_WIDTH = 1024;
+const PINNED_WIDTH = 240;
+// The header's search box needs this much room.
+const SEARCH_WIDTH = 900;
+
+// The menu is dark navy in light and dark mode alike.
+const NAV = {
+  background: "#0f172a",
+  active: "#1e293b",
+  activeBar: "#3b82f6",
+  divider: "rgba(148, 163, 184, 0.16)",
+  text: "#cbd5e1",
+  activeText: "#ffffff",
+  muted: "#94a3b8",
+  icon: "#94a3b8",
+  activeIcon: "#93c5fd",
+  logo: "#2563eb",
+  rolePill: "#334580",
+  rolePillText: "#e0e7ff",
+  danger: "#f87171",
+};
 
 type NavChild = {
   label: string;
@@ -68,14 +96,26 @@ export default function AdminLayout() {
   const isDark = colorScheme === "dark";
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const pathname = usePathname();
+  const routeParams = useGlobalSearchParams<{ status?: string }>();
   const { user, userRole } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Wide screens: whether the menu is shown beside the page.
+  const [pinned, setPinned] = useState(true);
   const [expandedMenus, setExpandedMenus] = useState<string[]>([REPORTS_MENU]);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [inProgressCount, setInProgressCount] = useState(0);
   // Bumped when a new report pops up, so the badge recounts right away.
   const [pendingRefresh, setPendingRefresh] = useState(0);
+  const [search, setSearch] = useState("");
+  // Measured rather than read from the window: the web page is built ahead
+  // of time without a screen size, and the first draw has to match it.
+  const [layoutWidth, setLayoutWidth] = useState(0);
+
+  const canPin = layoutWidth >= PIN_WIDTH;
+  const showPinned = canPin && pinned;
+  const drawerWidth = Math.min(300, (layoutWidth || 360) * 0.82);
 
   // Mirrors the scoping in admin/incidents.tsx: only super admins count every
   // agency. An admin with no agency assigned counts nothing rather than
@@ -97,6 +137,10 @@ export default function AdminLayout() {
     };
 
     checkPending();
+    // In Progress isn't rechecked every minute (each check is a read per
+    // agency on the free plan): only now, after a status change or a new
+    // report, and when the menu opens.
+    countForAgencies(visibleAgencies, "in_progress").then(setInProgressCount);
     // Once a minute: each check costs a read per agency on the free plan.
     const interval = setInterval(checkPending, 60000);
     return () => clearInterval(interval);
@@ -108,9 +152,8 @@ export default function AdminLayout() {
     [],
   );
 
-  // The In Progress count only shows in the menu, so it's counted when the
-  // menu opens instead of every minute (each count is a read on the free
-  // plan). Pending is recounted then too, so the two numbers agree.
+  // Pending and In Progress are recounted when the menu opens, so the two
+  // numbers agree.
   const openSidebar = () => {
     setSidebarOpen(true);
     if (!user) return;
@@ -147,13 +190,13 @@ export default function AdminLayout() {
           label: "All Reports",
           route: "/admin/incidents",
           icon: "albums-outline",
-          color: "#007AFF",
+          color: "#60a5fa",
         },
         ...INCIDENT_STATUSES.map((status) => ({
           label: status.label,
           route: `/admin/incidents?status=${status.key}`,
           icon: status.icon,
-          color: status.color,
+          color: reportStatusColor(status.key),
           badge:
             status.key === "pending"
               ? countBadge(pendingCount)
@@ -163,10 +206,24 @@ export default function AdminLayout() {
         })),
       ],
     },
-    { icon: "map-outline", label: "Incident Map", route: "/admin/map" },
-    { icon: "bar-chart-outline", label: "Reports", route: "/admin/reports" },
+    {
+      icon: "bar-chart-outline",
+      label: "Reports & Analytics",
+      route: "/admin/reports",
+    },
     { icon: "person-outline", label: "Profile", route: "/profile" },
   ];
+
+  // The menu entry for the page on screen. The reports list counts as its
+  // status link (or All Reports when it shows every status).
+  const isActive = (route?: string) => {
+    if (!route) return false;
+    const [path, query] = route.split("?");
+    if (path !== pathname) return false;
+    if (path !== "/admin/incidents") return true;
+    const status = new URLSearchParams(query ?? "").get("status");
+    return (routeParams.status || null) === status;
+  };
 
   const handleNavigation = (route?: string) => {
     if (route) {
@@ -181,30 +238,99 @@ export default function AdminLayout() {
     router.replace("/login");
   };
 
+  // Opens the reports list showing only the reports that match.
+  const runSearch = () => {
+    const q = search.trim();
+    if (!q) return;
+    router.push({ pathname: "/admin/incidents", params: { q } });
+    setSearch("");
+  };
+
+  const roleLabel = isSuperAdmin
+    ? "SUPER ADMIN"
+    : restrictedAgency
+      ? `${restrictedAgency} ADMIN`
+      : "ADMIN";
+  const portalLabel = isSuperAdmin
+    ? "Super Admin Portal"
+    : restrictedAgency
+      ? `${restrictedAgency} Admin Portal`
+      : "Admin Portal";
+  const initial = (userRole?.displayName || user?.email || "A")
+    .trim()[0]
+    ?.toUpperCase();
+
   const styles = StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: isDark ? "#0a0a0f" : "#f0f2f5",
+      flexDirection: "row",
+      backgroundColor: isDark ? "#0a0a0f" : "#f8fafc",
+    },
+    main: {
+      flex: 1,
     },
     header: {
       flexDirection: "row",
       alignItems: "center",
+      gap: 8,
       paddingHorizontal: 16,
-      paddingTop: insets.top + 8,
-      paddingBottom: 12,
+      paddingTop: insets.top + 10,
+      paddingBottom: 10,
       backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
       borderBottomWidth: 1,
-      borderBottomColor: isDark ? "#2a2a4e" : "#e0e0e0",
-      boxShadow: "0px 2px 4px rgba(0, 0, 0, 0.1)",
+      borderBottomColor: isDark ? "#2a2a4e" : "#eef0f3",
     },
     menuButton: {
       padding: 8,
       borderRadius: 8,
     },
+    headerTitles: {
+      flex: 1,
+      marginLeft: 4,
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: "700",
+      color: isDark ? "#fff" : "#0f172a",
+    },
+    headerStatus: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      marginTop: 2,
+    },
+    headerStatusText: {
+      fontSize: 11,
+      color: isDark ? "#94a3b8" : "#64748b",
+    },
+    liveDot: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+      backgroundColor: "#22c55e",
+    },
+    search: {
+      width: layoutWidth >= 1200 ? 340 : 260,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      borderWidth: 1,
+      borderColor: isDark ? "#2a2a4e" : "#dfe2e6",
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      marginRight: 6,
+      backgroundColor: isDark ? "#12121f" : "#ffffff",
+    },
+    searchInput: {
+      flex: 1,
+      paddingVertical: 8,
+      fontSize: 13,
+      color: isDark ? "#fff" : "#0f172a",
+      ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
+    },
     bellButton: {
       padding: 8,
       borderRadius: 8,
-      marginRight: 4,
     },
     bellBadge: {
       position: "absolute",
@@ -216,7 +342,7 @@ export default function AdminLayout() {
       paddingHorizontal: 3,
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: "#FF3B30",
+      backgroundColor: "#ef4444",
       borderWidth: 1,
       borderColor: isDark ? "#1a1a2e" : "#ffffff",
     },
@@ -225,30 +351,17 @@ export default function AdminLayout() {
       fontSize: 9,
       fontWeight: "700",
     },
-    headerTitle: {
-      flex: 1,
-      fontSize: 18,
-      fontWeight: "700",
-      color: isDark ? "#fff" : "#1a1a2e",
-      marginLeft: 12,
-    },
-    profileButton: {
-      padding: 4,
-      borderRadius: 20,
-      borderWidth: 2,
-      borderColor: "#007AFF",
-    },
     profileAvatar: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: "#007AFF",
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: "#1e3a8a",
       alignItems: "center",
       justifyContent: "center",
     },
     profileAvatarText: {
       color: "#fff",
-      fontSize: 14,
+      fontSize: 15,
       fontWeight: "700",
     },
     dropdownOverlay: {
@@ -261,7 +374,7 @@ export default function AdminLayout() {
     },
     dropdown: {
       position: "absolute",
-      top: insets.top + 60,
+      top: insets.top + 62,
       right: 16,
       backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
       borderRadius: 12,
@@ -283,11 +396,6 @@ export default function AdminLayout() {
       color: isDark ? "#fff" : "#333",
       marginLeft: 12,
     },
-    dropdownDivider: {
-      height: 1,
-      backgroundColor: isDark ? "#2a2a4e" : "#e0e0e0",
-      marginVertical: 4,
-    },
     dropdownDanger: {
       color: "#FF3B30",
     },
@@ -300,106 +408,136 @@ export default function AdminLayout() {
       backgroundColor: "rgba(0,0,0,0.5)",
       zIndex: 100,
     },
-    sidebar: {
+    drawer: {
       position: "absolute",
       top: 0,
       left: 0,
       bottom: 0,
-      width: SIDEBAR_WIDTH,
-      backgroundColor: isDark ? "#12121f" : "#ffffff",
+      width: drawerWidth,
       zIndex: 101,
       boxShadow: "4px 0px 12px rgba(0, 0, 0, 0.3)",
     },
-    sidebarHeader: {
-      padding: 20,
-      paddingTop: insets.top + 20,
-      backgroundColor: isDark ? "#1a1a2e" : "#f8f9fa",
-      borderBottomWidth: 1,
-      borderBottomColor: isDark ? "#2a2a4e" : "#e0e0e0",
+    pinnedSidebar: {
+      width: PINNED_WIDTH,
+    },
+    sidebar: {
+      flex: 1,
+      backgroundColor: NAV.background,
     },
     sidebarBrand: {
       flexDirection: "row",
       alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 18,
+      paddingTop: insets.top + 18,
+      paddingBottom: 18,
+      borderBottomWidth: 1,
+      borderBottomColor: NAV.divider,
     },
     sidebarLogo: {
-      width: 40,
-      height: 40,
-      borderRadius: 12,
-      backgroundColor: "#007AFF",
+      width: 36,
+      height: 36,
+      borderRadius: 9,
+      backgroundColor: NAV.logo,
       alignItems: "center",
       justifyContent: "center",
     },
     sidebarBrandText: {
-      fontSize: 18,
+      fontSize: 15,
       fontWeight: "700",
-      color: isDark ? "#fff" : "#1a1a2e",
-      marginLeft: 12,
+      color: NAV.activeText,
     },
-    sidebarUserInfo: {
-      marginTop: 12,
-      paddingTop: 12,
-      borderTopWidth: 1,
-      borderTopColor: isDark ? "#2a2a4e" : "#e0e0e0",
+    sidebarBrandSub: {
+      fontSize: 11,
+      color: NAV.muted,
+      marginTop: 1,
+    },
+    sidebarUser: {
+      paddingHorizontal: 18,
+      paddingVertical: 16,
+      borderBottomWidth: 1,
+      borderBottomColor: NAV.divider,
     },
     sidebarUserName: {
       fontSize: 14,
       fontWeight: "600",
-      color: isDark ? "#fff" : "#333",
+      color: NAV.activeText,
     },
-    sidebarUserRole: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#666",
+    sidebarUserEmail: {
+      fontSize: 11,
+      color: NAV.muted,
       marginTop: 2,
     },
-    sidebarBadge: {
-      backgroundColor: isSuperAdmin ? "#FF3B30" : "#007AFF",
+    rolePill: {
+      alignSelf: "flex-start",
+      backgroundColor: NAV.rolePill,
       paddingHorizontal: 8,
       paddingVertical: 2,
-      borderRadius: 8,
-      alignSelf: "flex-start",
-      marginTop: 4,
+      borderRadius: 6,
+      marginTop: 8,
     },
-    sidebarBadgeText: {
-      color: "#fff",
+    rolePillText: {
+      color: NAV.rolePillText,
       fontSize: 10,
       fontWeight: "700",
     },
+    agencyIndicator: {
+      flexDirection: "row",
+      marginTop: 8,
+      gap: 4,
+    },
+    agencyDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
     sidebarNav: {
       flex: 1,
-      paddingVertical: 8,
+    },
+    sidebarNavContent: {
+      paddingVertical: 12,
+      gap: 2,
     },
     navItem: {
       flexDirection: "row",
       alignItems: "center",
-      paddingVertical: 14,
-      paddingHorizontal: 20,
+      marginHorizontal: 10,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 8,
     },
     navItemActive: {
-      backgroundColor: isDark ? "#1a1a3e" : "#e8f0fe",
-      borderLeftWidth: 3,
-      borderLeftColor: "#007AFF",
+      backgroundColor: NAV.active,
+    },
+    activeBar: {
+      position: "absolute",
+      left: 0,
+      top: 8,
+      bottom: 8,
+      width: 3,
+      borderRadius: 2,
+      backgroundColor: NAV.activeBar,
     },
     navIcon: {
-      width: 24,
-      textAlign: "center",
-      marginRight: 14,
+      width: 22,
+      marginRight: 12,
     },
     navLabel: {
       flex: 1,
-      fontSize: 15,
-      color: isDark ? "#ddd" : "#444",
+      fontSize: 14,
+      color: NAV.text,
       fontWeight: "500",
     },
     navLabelActive: {
-      color: "#007AFF",
+      color: NAV.activeText,
       fontWeight: "700",
     },
     navBadge: {
-      backgroundColor: "#FF3B30",
-      paddingHorizontal: 8,
-      paddingVertical: 2,
+      backgroundColor: "#ef4444",
+      paddingHorizontal: 7,
+      paddingVertical: 1,
       borderRadius: 10,
-      minWidth: 22,
+      minWidth: 20,
       alignItems: "center",
     },
     navBadgeText: {
@@ -413,58 +551,50 @@ export default function AdminLayout() {
     childItem: {
       flexDirection: "row",
       alignItems: "center",
-      paddingLeft: 58,
-      paddingRight: 20,
-      paddingVertical: 10,
+      marginHorizontal: 10,
+      paddingLeft: 46,
+      paddingRight: 12,
+      paddingVertical: 8,
+      borderRadius: 8,
     },
     childIcon: {
       marginRight: 10,
     },
     childLabel: {
       flex: 1,
-      fontSize: 14,
-      color: isDark ? "#bbb" : "#555",
-    },
-    childLabelActive: {
-      color: "#007AFF",
-      fontWeight: "600",
+      fontSize: 13,
+      color: NAV.text,
     },
     sidebarFooter: {
-      padding: 20,
-      paddingBottom: insets.bottom + 20,
+      paddingHorizontal: 10,
+      paddingTop: 10,
+      paddingBottom: insets.bottom + 14,
       borderTopWidth: 1,
-      borderTopColor: isDark ? "#2a2a4e" : "#e0e0e0",
+      borderTopColor: NAV.divider,
     },
     sidebarFooterItem: {
       flexDirection: "row",
       alignItems: "center",
+      gap: 12,
       paddingVertical: 10,
+      paddingHorizontal: 12,
+      borderRadius: 8,
     },
     sidebarFooterText: {
       fontSize: 14,
-      color: isDark ? "#aaa" : "#666",
-      marginLeft: 12,
-    },
-    agencyIndicator: {
-      flexDirection: "row",
-      marginTop: 8,
-      gap: 4,
-    },
-    agencyDot: {
-      width: 8,
-      height: 8,
-      borderRadius: 4,
+      color: NAV.muted,
     },
   });
 
-  const renderNavItem = (item: NavItem, index: number) => {
+  const renderNavItem = (item: NavItem) => {
     const hasChildren = item.children && item.children.length > 0;
     const isExpanded = expandedMenus.includes(item.label);
+    const active = isActive(item.route);
 
     return (
-      <View key={index}>
+      <View key={item.label}>
         <TouchableOpacity
-          style={[styles.navItem, false && styles.navItemActive]}
+          style={[styles.navItem, active && styles.navItemActive]}
           onPress={() => {
             if (hasChildren) {
               toggleMenu(item.label);
@@ -472,14 +602,17 @@ export default function AdminLayout() {
               handleNavigation(item.route);
             }
           }}
+          accessibilityRole="button"
+          accessibilityState={{ selected: active, expanded: hasChildren ? isExpanded : undefined }}
         >
+          {active ? <View style={styles.activeBar} /> : null}
           <Ionicons
             name={item.icon}
-            size={20}
-            color={"#007AFF"}
+            size={19}
+            color={active ? NAV.activeIcon : NAV.icon}
             style={styles.navIcon}
           />
-          <Text style={[styles.navLabel, false && styles.navLabelActive]}>
+          <Text style={[styles.navLabel, active && styles.navLabelActive]}>
             {item.label}
           </Text>
           {/* Once open, the badge moves to the matching link below. */}
@@ -492,87 +625,210 @@ export default function AdminLayout() {
             <Ionicons
               name={isExpanded ? "chevron-up" : "chevron-down"}
               size={16}
-              color={isDark ? "#888" : "#999"}
+              color={NAV.muted}
               style={styles.navArrow}
             />
           )}
         </TouchableOpacity>
         {hasChildren && isExpanded && (
           <View>
-            {item.children!.map((child) => (
-              <TouchableOpacity
-                key={child.route}
-                style={styles.childItem}
-                onPress={() => handleNavigation(child.route)}
-              >
-                <Ionicons
-                  name={child.icon}
-                  size={16}
-                  color={child.color}
-                  style={styles.childIcon}
-                />
-                <Text
-                  style={[styles.childLabel, false && styles.childLabelActive]}
+            {item.children!.map((child) => {
+              const childActive = isActive(child.route);
+              return (
+                <TouchableOpacity
+                  key={child.route}
+                  style={[styles.childItem, childActive && styles.navItemActive]}
+                  onPress={() => handleNavigation(child.route)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: childActive }}
                 >
-                  {child.label}
-                </Text>
-                {child.badge ? (
-                  <View
-                    style={[styles.navBadge, { backgroundColor: child.color }]}
+                  <Ionicons
+                    name={child.icon}
+                    size={16}
+                    color={child.color}
+                    style={styles.childIcon}
+                  />
+                  <Text
+                    style={[styles.childLabel, childActive && styles.navLabelActive]}
                   >
-                    <Text style={styles.navBadgeText}>{child.badge}</Text>
-                  </View>
-                ) : null}
-              </TouchableOpacity>
-            ))}
+                    {child.label}
+                  </Text>
+                  {child.badge ? (
+                    <View
+                      style={[styles.navBadge, { backgroundColor: child.color }]}
+                    >
+                      <Text style={styles.navBadgeText}>{child.badge}</Text>
+                    </View>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
           </View>
         )}
       </View>
     );
   };
 
+  // The menu itself, pinned beside the page or sliding over it (`drawer`).
+  const renderSidebar = (drawer: boolean) => (
+    <View style={styles.sidebar}>
+      <View style={styles.sidebarBrand}>
+        <View style={styles.sidebarLogo}>
+          <Ionicons name="shield" size={20} color="#fff" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.sidebarBrandText} numberOfLines={1}>
+            Incident Command
+          </Text>
+          <Text style={styles.sidebarBrandSub} numberOfLines={1}>
+            {portalLabel}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.sidebarUser}>
+        <Text style={styles.sidebarUserName} numberOfLines={1}>
+          {userRole?.displayName || "Admin User"}
+        </Text>
+        <Text style={styles.sidebarUserEmail} numberOfLines={1}>
+          {user?.email || ""}
+        </Text>
+        <View style={styles.rolePill}>
+          <Text style={styles.rolePillText}>{roleLabel}</Text>
+        </View>
+        {/* Only the admin's own agency, unless unrestricted. */}
+        <View style={styles.agencyIndicator}>
+          {visibleAgencies.map((agency) => (
+            <View
+              key={agency}
+              style={[styles.agencyDot, { backgroundColor: AGENCY_COLORS[agency] }]}
+            />
+          ))}
+        </View>
+      </View>
+
+      {/* On short screens the list scrolls; the bar shows there's more. */}
+      <ScrollView
+        style={styles.sidebarNav}
+        contentContainerStyle={styles.sidebarNavContent}
+        showsVerticalScrollIndicator
+      >
+        {mainNavItems.map(renderNavItem)}
+      </ScrollView>
+
+      <View style={styles.sidebarFooter}>
+        <TouchableOpacity
+          style={styles.sidebarFooterItem}
+          onPress={handleLogout}
+          accessibilityRole="button"
+        >
+          <Ionicons name="log-out-outline" size={20} color={NAV.danger} />
+          <Text style={[styles.sidebarFooterText, { color: NAV.danger }]}>
+            Log Out
+          </Text>
+        </TouchableOpacity>
+        {drawer ? (
+          <TouchableOpacity
+            style={styles.sidebarFooterItem}
+            onPress={() => setSidebarOpen(false)}
+            accessibilityRole="button"
+          >
+            <Ionicons name="close-outline" size={20} color={NAV.muted} />
+            <Text style={styles.sidebarFooterText}>Close Menu</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </View>
+  );
+
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.menuButton}
-          onPress={openSidebar}
-        >
-          <Ionicons
-            name="menu-outline"
-            size={24}
-            color={isDark ? "#fff" : "#333"}
-          />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Admin Dashboard</Text>
-        <TouchableOpacity
-          style={styles.bellButton}
-          onPress={() => router.push("/admin/incidents")}
-        >
-          <Ionicons
-            name="notifications-outline"
-            size={22}
-            color={isDark ? "#fff" : "#333"}
-          />
-          {pendingCount > 0 && (
-            <View style={styles.bellBadge}>
-              <Text style={styles.bellBadgeText}>
-                {pendingCount > 99 ? "99+" : pendingCount}
-              </Text>
-            </View>
-          )}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.profileButton}
-          onPress={() => setProfileDropdownOpen(!profileDropdownOpen)}
-        >
-          <View style={styles.profileAvatar}>
-            <Text style={styles.profileAvatarText}>
-              {user?.email?.[0]?.toUpperCase() || "A"}
+    <View
+      style={styles.container}
+      onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}
+    >
+      {showPinned ? (
+        <View style={styles.pinnedSidebar}>{renderSidebar(false)}</View>
+      ) : null}
+
+      <View style={styles.main}>
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity
+            style={styles.menuButton}
+            onPress={canPin ? () => setPinned((current) => !current) : openSidebar}
+            accessibilityRole="button"
+            accessibilityLabel={
+              canPin ? (pinned ? "Hide menu" : "Show menu") : "Open menu"
+            }
+          >
+            <Ionicons
+              name="menu-outline"
+              size={24}
+              color={isDark ? "#fff" : "#333"}
+            />
+          </TouchableOpacity>
+          <View style={styles.headerTitles}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Admin Dashboard
             </Text>
+            <View style={styles.headerStatus}>
+              <Text style={styles.headerStatusText}>Real-time status</Text>
+              <View style={styles.liveDot} />
+              <Text style={styles.headerStatusText}>Incident alerts on</Text>
+            </View>
           </View>
-        </TouchableOpacity>
+          {layoutWidth >= SEARCH_WIDTH ? (
+            <View style={styles.search}>
+              <Ionicons name="search-outline" size={16} color="#94a3b8" />
+              <TextInput
+                style={styles.searchInput}
+                value={search}
+                onChangeText={setSearch}
+                onSubmitEditing={runSearch}
+                returnKeyType="search"
+                placeholder="Search incidents, locations, reports..."
+                placeholderTextColor="#94a3b8"
+                accessibilityLabel="Search incident reports"
+              />
+            </View>
+          ) : null}
+          <TouchableOpacity
+            style={styles.bellButton}
+            onPress={() => router.push("/admin/incidents")}
+            accessibilityRole="button"
+            accessibilityLabel={`${pendingCount} pending reports`}
+          >
+            <Ionicons
+              name="notifications-outline"
+              size={22}
+              color={isDark ? "#fff" : "#333"}
+            />
+            {pendingCount > 0 && (
+              <View style={styles.bellBadge}>
+                <Text style={styles.bellBadgeText}>
+                  {pendingCount > 99 ? "99+" : pendingCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setProfileDropdownOpen(!profileDropdownOpen)}
+            accessibilityRole="button"
+            accessibilityLabel="Account menu"
+          >
+            <View style={styles.profileAvatar}>
+              <Text style={styles.profileAvatarText}>{initial || "A"}</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+
+        {/* Page Content */}
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            animation: "slide_from_right",
+          }}
+        />
       </View>
 
       {/* Profile Dropdown */}
@@ -606,94 +862,16 @@ export default function AdminLayout() {
         </>
       )}
 
-      {/* Sidebar */}
-      {sidebarOpen && (
+      {/* Sliding menu (narrow screens) */}
+      {!showPinned && sidebarOpen && (
         <>
           <Pressable
             style={styles.sidebarOverlay}
             onPress={() => setSidebarOpen(false)}
           />
-          <View style={styles.sidebar}>
-            {/* Brand Section */}
-            <View style={styles.sidebarHeader}>
-              <View style={styles.sidebarBrand}>
-                <View style={styles.sidebarLogo}>
-                  <Ionicons name="shield" size={22} color="#fff" />
-                </View>
-                <Text style={styles.sidebarBrandText}>Incident</Text>
-              </View>
-              <View style={styles.sidebarUserInfo}>
-                <Text style={styles.sidebarUserName}>
-                  {userRole?.displayName || "Admin User"}
-                </Text>
-                <Text style={styles.sidebarUserRole}>{user?.email || ""}</Text>
-                <View style={styles.sidebarBadge}>
-                  <Text style={styles.sidebarBadgeText}>
-                    {isSuperAdmin
-                      ? "SUPER ADMIN"
-                      : restrictedAgency
-                        ? `${restrictedAgency} ADMIN`
-                        : "ADMIN"}
-                  </Text>
-                </View>
-              </View>
-              {/* Agency Colors Indicator - only the admin's own agency, unless unrestricted */}
-              <View style={styles.agencyIndicator}>
-                {visibleAgencies.map((agency) => (
-                  <View
-                    key={agency}
-                    style={[
-                      styles.agencyDot,
-                      { backgroundColor: AGENCY_COLORS[agency] },
-                    ]}
-                  />
-                ))}
-              </View>
-            </View>
-
-            {/* Navigation */}
-            {/* On short screens the list scrolls; the bar shows there's more. */}
-            <ScrollView
-              style={styles.sidebarNav}
-              showsVerticalScrollIndicator
-            >
-              {mainNavItems.map((item, index) => renderNavItem(item, index))}
-            </ScrollView>
-
-            {/* Footer */}
-            <View style={styles.sidebarFooter}>
-              <TouchableOpacity
-                style={styles.sidebarFooterItem}
-                onPress={handleLogout}
-              >
-                <Ionicons name="log-out-outline" size={20} color="#FF3B30" />
-                <Text style={[styles.sidebarFooterText, styles.dropdownDanger]}>
-                  Log Out
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.sidebarFooterItem}
-                onPress={() => setSidebarOpen(false)}
-              >
-                <Ionicons
-                  name="close-outline"
-                  size={20}
-                  color={isDark ? "#aaa" : "#666"}
-                />
-                <Text style={styles.sidebarFooterText}>Close Menu</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <View style={styles.drawer}>{renderSidebar(true)}</View>
         </>
       )}
-
-      {/* Page Content */}
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          animation: "slide_from_right",
-        }}
-      />
 
       {/* Pops up over any admin page when a new report arrives. */}
       <NewReportAlert

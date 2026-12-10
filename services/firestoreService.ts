@@ -115,10 +115,11 @@ export const getUserIncidents = async (userId: string) => {
   }
 };
 
-// The user's newest report and how many they have sent, for the Home screen
-// card. Two reads (one document and one count) however many reports there
-// are - fetching them all would cost a read per report on every visit to Home.
-// Uses the userId + createdAt index in firestore.indexes.json.
+// The user's newest report, how many they have sent and how many of those are
+// resolved, for the Home screen card. Three reads (one document and two
+// counts) however many reports there are - fetching them all would cost a
+// read per report on every visit to Home. Uses the userId + createdAt index in
+// firestore.indexes.json.
 export const getLatestUserIncident = async (userId: string) => {
   // Same sign-out timing guard as getUnreadCounts below.
   if (getAuthInstance().currentUser?.uid !== userId) {
@@ -126,7 +127,7 @@ export const getLatestUserIncident = async (userId: string) => {
   }
   try {
     const own = where("userId", "==", userId);
-    const [latestSnapshot, countSnapshot] = await Promise.all([
+    const [latestSnapshot, countSnapshot, resolvedSnapshot] = await Promise.all([
       getDocs(
         query(
           collection(db, "incidents"),
@@ -136,15 +137,26 @@ export const getLatestUserIncident = async (userId: string) => {
         ),
       ),
       getCountFromServer(query(collection(db, "incidents"), own)),
+      getCountFromServer(
+        query(
+          collection(db, "incidents"),
+          own,
+          where("status", "==", "resolved"),
+        ),
+      ),
     ]);
     const newest = latestSnapshot.docs[0];
+    const total = countSnapshot.data().count;
     return {
       success: true as const,
       data: {
         latest: newest
           ? ({ id: newest.id, ...newest.data() } as ReportSummary)
           : null,
-        total: countSnapshot.data().count,
+        total,
+        // Counted separately, so a report resolved in between can't push it
+        // past the total.
+        resolved: Math.min(resolvedSnapshot.data().count, total),
       },
     };
   } catch (error) {
@@ -646,6 +658,31 @@ export const addIncidentComment = async (
   } catch (error) {
     console.error("Error adding incident comment:", error);
     return { success: false, error };
+  }
+};
+
+// The status updates and agency messages about one of the user's reports,
+// oldest first, for its timeline. One read per update.
+export const getReportUpdates = async (userId: string, incidentId: string) => {
+  try {
+    const snapshot = await getDocs(
+      query(
+        collection(db, "notifications"),
+        where("userId", "==", userId),
+        where("incidentId", "==", incidentId),
+      ),
+    );
+    const updates = snapshot.docs
+      .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }) as any)
+      .sort((a: any, b: any) => {
+        const aTime = a.createdAt?.toDate?.()?.getTime() ?? 0;
+        const bTime = b.createdAt?.toDate?.()?.getTime() ?? 0;
+        return aTime - bTime;
+      });
+    return { success: true as const, data: updates };
+  } catch (error) {
+    console.error("Error getting report updates:", error);
+    return { success: false as const, error };
   }
 };
 

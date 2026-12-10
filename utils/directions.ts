@@ -199,10 +199,3 @@ export async function openGoogleMapsDirections(
   }
   await Linking.openURL(`https://www.google.com/maps/dir/?${params.join("&")}`);
 }
-
-/** Turn-by-turn driving directions in Waze (the app, or its website). */
-export async function openWazeDirections(to: Coordinates) {
-  await Linking.openURL(
-    `https://waze.com/ul?ll=${to.latitude},${to.longitude}&navigate=yes`,
-  );
-}

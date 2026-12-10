@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useColorScheme } from "../utils/useColorScheme";
+import { useColorScheme } from "../../../utils/useColorScheme";
 
 export default function AboutScreen() {
   const colorScheme = useColorScheme();

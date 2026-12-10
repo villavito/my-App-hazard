@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useColorScheme } from '../utils/useColorScheme';
+import { useColorScheme } from '../../../utils/useColorScheme';
 
 export default function TermsPrivacyScreen() {
   const colorScheme = useColorScheme();

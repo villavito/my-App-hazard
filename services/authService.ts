@@ -1,7 +1,10 @@
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -9,6 +12,7 @@ import {
   updateProfile,
   type User,
 } from "firebase/auth";
+import { Platform } from "react-native";
 import {
   doc,
   enableNetwork,
@@ -205,6 +209,23 @@ export const createUserWithRole = async (
       success: false,
       error: error.message || "Failed to create account",
     };
+  }
+};
+
+// The login page's "Remember me", on the web: kept, the sign-in survives
+// closing the browser (the default); not kept, it ends with the browser
+// session. Called after signing in, which moves the signed-in user to the
+// chosen storage (doing it before would delay Google's popup, which browsers
+// then block). The phone app always stays signed in.
+export const applyRememberMe = async (remember: boolean) => {
+  if (Platform.OS !== "web") return;
+  try {
+    await setPersistence(
+      getAuthInstance(),
+      remember ? browserLocalPersistence : browserSessionPersistence,
+    );
+  } catch (error) {
+    console.warn("Couldn't apply Remember me:", error);
   }
 };
 

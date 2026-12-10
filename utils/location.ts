@@ -371,6 +371,72 @@ export function lookupAddress(coords: Coordinates): Promise<string | null> {
   return pending;
 }
 
+/**
+ * "Town, Province" from an OpenStreetMap lookup. Cities outside any province
+ * (Manila, Zamboanga City...) get their region instead.
+ */
+function formatNominatimTown(result: NominatimResult) {
+  const a = result.address ?? {};
+  return (
+    joinUnique([
+      a.city ?? a.town ?? a.municipality ?? a.county,
+      a.state ?? a.province ?? a.region,
+    ]) || null
+  );
+}
+
+async function findTownName(coords: Coordinates): Promise<string | null> {
+  try {
+    // zoom=10 asks for the town itself rather than the nearest building.
+    const result = await nominatimFetch<NominatimResult>(
+      `reverse?format=jsonv2&lat=${coords.latitude}&lon=${coords.longitude}` +
+        "&zoom=10&addressdetails=1&accept-language=en",
+    );
+    const name = result.error ? null : formatNominatimTown(result);
+    if (name) return name;
+  } catch (error) {
+    console.warn("OpenStreetMap town lookup failed:", error);
+  }
+
+  if (Platform.OS !== "web") {
+    try {
+      const [place] = await Location.reverseGeocodeAsync(coords);
+      if (place) {
+        return joinUnique([place.city, place.subregion ?? place.region]) || null;
+      }
+    } catch (error) {
+      console.warn("Device town lookup failed:", error);
+    }
+  }
+  return null;
+}
+
+const townCache = new Map<string, Promise<string | null>>();
+
+/**
+ * The town and province a point is in ("Pagsanjan, Laguna"), or null if it
+ * can't be found. Only the point rounded to about a kilometer is sent, which
+ * is plenty to name a town, and answers are remembered for this session, so
+ * the Home screen's half-hourly weather refresh rarely asks again.
+ */
+export function lookupTownName(coords: Coordinates): Promise<string | null> {
+  const rounded = {
+    latitude: Math.round(coords.latitude * 100) / 100,
+    longitude: Math.round(coords.longitude * 100) / 100,
+  };
+  const key = `${rounded.latitude},${rounded.longitude}`;
+  let pending = townCache.get(key);
+  if (!pending) {
+    pending = findTownName(rounded);
+    townCache.set(key, pending);
+    // Don't remember a failure - the next try may be back online.
+    pending.then((name) => {
+      if (!name) townCache.delete(key);
+    });
+  }
+  return pending;
+}
+
 /** Opens the point in the phone's maps app, or Google Maps on the web. */
 export async function openInMaps(
   { latitude, longitude }: Coordinates,

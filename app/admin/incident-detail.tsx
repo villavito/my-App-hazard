@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
+import React, { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -12,7 +12,6 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { IncidentLevelBadge } from "../../components/IncidentLevelBadge";
 import { IncidentVideoPlayer } from "../../components/IncidentVideoPlayer";
 import { LocationMap } from "../../components/LocationMap";
@@ -21,6 +20,8 @@ import {
   type StatusChoice,
   type StatusSaveResult,
 } from "../../components/StatusChangeDialog";
+import { adminColors } from "../../constants/adminColors";
+import { agencyColor, agencyName } from "../../constants/agencies";
 import { incidentLevelOf } from "../../constants/incidentLevels";
 import { injuryLabel } from "../../constants/injuryLevels";
 import { useAuth } from "../../contexts/AuthContext";
@@ -39,6 +40,11 @@ import {
   lookupAddress,
   reportCoordinates,
 } from "../../utils/location";
+import {
+  formatReportTime,
+  reportReference,
+  reportStatusColor,
+} from "../../utils/reportDisplay";
 import { isStoredVideoUrl } from "../../utils/videoStore";
 import { useColorScheme } from "../../utils/useColorScheme";
 
@@ -78,7 +84,12 @@ type Incident = {
   /** "adjusted" when the reporter moved the pin by hand. */
   locationSource?: string | null;
   createdAt?: { toDate: () => Date; seconds: number };
+  // Written when the report is sent and at each status change.
+  updatedAt?: { toDate: () => Date };
 };
+
+// Space between the cards.
+const GAP = 16;
 
 export default function IncidentDetailScreen() {
   const colorScheme = useColorScheme();
@@ -91,6 +102,10 @@ export default function IncidentDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [comment, setComment] = useState("");
   const [postingComment, setPostingComment] = useState(false);
+  const colors = adminColors(isDark);
+  // Measured rather than read from the window: the web page is built ahead
+  // of time without a screen size, and the first draw has to match it.
+  const [pageWidth, setPageWidth] = useState(0);
 
   const playableVideoUrl =
     incident?.videoUrl && isPlayableVideoUrl(incident.videoUrl)
@@ -197,7 +212,9 @@ export default function IncidentDetailScreen() {
     // Show the new status right away instead of reloading the whole page
     // behind a spinner.
     setIncident((prev) =>
-      prev && prev.id === incidentId ? { ...prev, status: newStatus } : prev,
+      prev && prev.id === incidentId
+        ? { ...prev, status: newStatus, updatedAt: { toDate: () => new Date() } }
+        : prev,
     );
     if (result.notified !== false) return "saved";
     if (!statusDialogOpen.current) {
@@ -221,33 +238,27 @@ export default function IncidentDetailScreen() {
     }
   };
 
-  const getStatusColor = (status?: string) => {
-    if (status === "resolved") return "#34C759";
-    if (status === "in_progress") return "#FF9500";
-    return "#FF3B30";
-  };
-
+  // Injury levels as tinted tags, worst in red. Matched on the first word, so
+  // "Minor (First Aid)" etc. get the same colours as older plain "minor".
   const getInjuryBadge = (level?: string) => {
-    // Match on the first word so "Minor (First Aid)" etc. from INJURY_LEVELS
-    // hit the same colors as older plain values like "minor".
     switch (level?.toLowerCase().split(/[\s(]/)[0]) {
       case "dead":
       case "fatality":
       case "critical":
       case "serious":
       case "severe":
-        return { bg: "#FF3B3020", text: "#FF3B30", label: level };
+        return { bg: "#ef44441f", text: isDark ? "#f87171" : "#dc2626", label: level };
       case "moderate":
-        return { bg: "#FF950020", text: "#FF9500", label: level };
+        return { bg: "#f59e0b1f", text: isDark ? "#fbbf24" : "#b45309", label: level };
       case "minor":
       case "mild":
-        return { bg: "#FFD60A20", text: "#FFD60A", label: level };
+        return { bg: "#eab3081f", text: isDark ? "#facc15" : "#a16207", label: level };
       case "unknown":
         return { bg: "#8E8E9330", text: isDark ? "#aeaeb2" : "#636366", label: level };
       default:
         return {
-          bg: "#34C75920",
-          text: "#34C759",
+          bg: "#10b9811f",
+          text: isDark ? "#34d399" : "#047857",
           label: level || "Not specified",
         };
     }
@@ -257,665 +268,768 @@ export default function IncidentDetailScreen() {
     {
       key: "pending",
       label: "Pending",
+      hint: "Not acted on yet",
       icon: "time-outline" as const,
-      color: "#FF3B30",
+      color: reportStatusColor("pending"),
     },
     {
       key: "in_progress",
       label: "In Progress",
+      hint: "Being handled now",
       icon: "refresh-outline" as const,
-      color: "#FF9500",
+      color: reportStatusColor("in_progress"),
     },
     {
       key: "resolved",
       label: "Resolved",
+      hint: "Handled and closed",
       icon: "checkmark-circle-outline" as const,
-      color: "#34C759",
+      color: reportStatusColor("resolved"),
     },
   ];
 
+  // Two columns on a wide screen (video and details on the left; status,
+  // map and message on the right), one on a phone.
+  const width = pageWidth || 360;
+  const pad = width >= 700 ? 24 : 16;
+  const inner = width - pad * 2;
+  const twoColumns = inner >= 1000;
+  const mainWidth = twoColumns ? (inner - GAP) * 0.6 : inner;
+  const detailColumns = mainWidth - 40 >= 480 ? 2 : 1;
+
   const styles = StyleSheet.create({
-    container: {
+    page: {
       flex: 1,
-      backgroundColor: isDark ? "#0a0a0f" : "#f0f2f5",
+      backgroundColor: colors.page,
     },
-    scrollContent: {
+    centered: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 32,
+      gap: 12,
+    },
+    notFound: {
+      fontSize: 16,
+      color: colors.muted,
+    },
+    linkButton: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: colors.accentTint,
+    },
+    linkButtonText: {
+      color: colors.accent,
+      fontWeight: "700",
+    },
+    scroll: {
+      padding: pad,
       paddingBottom: 40,
+      gap: GAP,
     },
-    // Header
-    header: {
+    pageHeader: {
       flexDirection: "row",
       alignItems: "center",
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
+      gap: 12,
     },
     backButton: {
-      padding: 8,
-      marginRight: 8,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      alignItems: "center",
+      justifyContent: "center",
     },
-    headerTitle: {
-      fontSize: 18,
+    pageTitle: {
+      fontSize: 20,
       fontWeight: "700",
-      color: isDark ? "#fff" : "#1a1a2e",
+      color: colors.text,
+    },
+    pageSub: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 1,
+    },
+    card: {
+      backgroundColor: colors.card,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      overflow: "hidden",
+      boxShadow: isDark ? undefined : "0px 1px 2px rgba(15, 23, 42, 0.05)",
+    },
+    padded: {
+      padding: 20,
+    },
+    summaryTop: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "flex-start",
+      gap: 14,
+    },
+    summaryIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 12,
+      backgroundColor: colors.accentTint,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    summaryText: {
       flex: 1,
+      minWidth: 200,
+      gap: 8,
     },
-    headerStatus: {
-      paddingHorizontal: 12,
-      paddingVertical: 4,
-      borderRadius: 8,
+    summaryTitle: {
+      fontSize: width >= 700 ? 24 : 20,
+      fontWeight: "700",
+      color: colors.text,
     },
-    headerStatusText: {
+    tags: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 6,
+    },
+    reference: {
+      borderRadius: 5,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      backgroundColor: colors.soft,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    referenceText: {
+      fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.muted,
+    },
+    pill: {
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+    },
+    pillText: {
       color: "#fff",
       fontSize: 11,
       fontWeight: "700",
-      textTransform: "uppercase",
     },
-    // Image
-    imageBanner: {
-      width: "100%",
-      height: 220,
-      backgroundColor: isDark ? "#1a1a2e" : "#ddd",
+    bigPill: {
+      borderRadius: 999,
+      paddingHorizontal: 14,
+      paddingVertical: 6,
     },
-    // On the admin web the full-width banner stretched with the browser and
-    // cropped the footage, so use a fixed 16:9 player centered on the page.
-    imageBannerWeb: {
-      width: 640,
-      maxWidth: "100%",
-      height: 360,
-      alignSelf: "center",
-      backgroundColor: "#000",
-    },
-    imagePlaceholder: {
-      width: "100%",
-      height: 220,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: isDark ? "#1a1a2e" : "#f0f0f5",
-    },
-    // Tabs
-    tabBar: {
-      flexDirection: "row",
-      backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      gap: 8,
-    },
-    tab: {
-      flex: 1,
-      paddingVertical: 10,
-      borderRadius: 10,
-      alignItems: "center",
-      backgroundColor: isDark ? "#2a2a4e" : "#f0f0f5",
-    },
-    tabActive: {
-      backgroundColor: "#007AFF",
-    },
-    tabText: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: isDark ? "#888" : "#666",
-    },
-    tabTextActive: {
+    bigPillText: {
       color: "#fff",
-    },
-    // Content
-    content: {
-      padding: 16,
-    },
-    // Info Card
-    infoCard: {
-      backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
-      borderRadius: 16,
-      padding: 20,
-      marginBottom: 16,
-      boxShadow: "0px 1px 4px rgba(0, 0, 0, 0.1)",
-    },
-    infoTitle: {
-      fontSize: 20,
+      fontSize: 13,
       fontWeight: "700",
-      color: isDark ? "#fff" : "#1a1a2e",
-      marginBottom: 6,
     },
-    infoDescription: {
-      fontSize: 15,
-      color: isDark ? "#ccc" : "#555",
-      lineHeight: 22,
-      marginBottom: 16,
+    tag: {
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
     },
-    infoRow: {
+    tagText: {
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    summaryMeta: {
+      fontSize: 13,
+      color: colors.body,
+    },
+    description: {
+      marginTop: 16,
+      paddingTop: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      fontSize: 14,
+      lineHeight: 21,
+      color: colors.body,
+    },
+    columns: {
       flexDirection: "row",
       alignItems: "flex-start",
-      marginBottom: 12,
+      gap: GAP,
     },
-    infoIcon: {
-      width: 28,
-      marginTop: 2,
+    mainColumn: {
+      flexGrow: 3,
+      flexBasis: 0,
+      gap: GAP,
     },
-    infoLabel: {
+    sideColumn: {
+      flexGrow: 2,
+      flexBasis: 0,
+      gap: GAP,
+    },
+    stack: {
+      gap: GAP,
+    },
+    cardHead: {
+      paddingHorizontal: 20,
+      paddingTop: 16,
+      paddingBottom: 12,
+    },
+    cardTitle: {
       fontSize: 13,
-      color: isDark ? "#888" : "#999",
+      fontWeight: "600",
+      letterSpacing: 0.4,
+      color: colors.text,
     },
-    infoValue: {
+    cardSub: {
+      fontSize: 12,
+      color: colors.body,
+      marginTop: 4,
+    },
+    video: {
+      width: "100%",
+      aspectRatio: 16 / 9,
+      backgroundColor: "#000",
+    },
+    noVideo: {
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.soft,
+    },
+    noVideoText: {
+      fontSize: 13,
+      color: colors.muted,
+    },
+    details: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      rowGap: 18,
+      marginTop: 16,
+    },
+    detailItem: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 10,
+      paddingRight: 12,
+    },
+    detailIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      backgroundColor: colors.accentTint,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    detailLabel: {
+      fontSize: 12,
+      color: colors.muted,
+    },
+    detailValue: {
       fontSize: 14,
       fontWeight: "600",
-      color: isDark ? "#fff" : "#333",
-      marginTop: 1,
+      color: colors.text,
+      marginTop: 2,
     },
-    infoSub: {
+    detailSub: {
       fontSize: 13,
-      color: isDark ? "#aaa" : "#666",
+      color: colors.body,
       marginTop: 1,
     },
     phoneLink: {
-      color: "#007AFF",
+      color: colors.accent,
       fontWeight: "600",
     },
-    // Injury Badge
-    injuryBadge: {
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 8,
-      alignSelf: "flex-start",
+    statusList: {
+      gap: 10,
+      marginTop: 14,
     },
-    injuryBadgeText: {
-      fontSize: 12,
-      fontWeight: "700",
-    },
-    // Status Actions
-    statusActions: {
+    statusOption: {
       flexDirection: "row",
-      gap: 8,
-      marginBottom: 16,
-    },
-    statusButton: {
-      flex: 1,
-      paddingVertical: 14,
-      borderRadius: 12,
       alignItems: "center",
-      borderWidth: 2,
-    },
-    statusButtonActive: {
-      backgroundColor: undefined,
-    },
-    statusButtonText: {
-      fontSize: 11,
-      fontWeight: "700",
-      marginTop: 4,
-      textTransform: "uppercase",
-    },
-    // Comment Section
-    commentSection: {
-      backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
-      borderRadius: 16,
-      padding: 16,
-      boxShadow: "0px 1px 4px rgba(0, 0, 0, 0.1)",
-    },
-    commentTitle: {
-      fontSize: 16,
-      fontWeight: "700",
-      color: isDark ? "#fff" : "#333",
-      marginBottom: 12,
-    },
-    commentInput: {
-      backgroundColor: isDark ? "#2a2a4e" : "#f5f5fa",
-      borderRadius: 12,
-      padding: 14,
-      fontSize: 14,
-      color: isDark ? "#fff" : "#333",
-      minHeight: 80,
-      textAlignVertical: "top",
-      marginBottom: 10,
-    },
-    commentButton: {
-      backgroundColor: "#007AFF",
-      paddingVertical: 12,
-      borderRadius: 12,
-      alignItems: "center",
-    },
-    commentButtonText: {
-      color: "#fff",
-      fontSize: 14,
-      fontWeight: "700",
-    },
-    // Timeline
-    timelineCard: {
-      backgroundColor: isDark ? "#1a1a2e" : "#ffffff",
-      borderRadius: 16,
-      padding: 20,
-      boxShadow: "0px 1px 4px rgba(0, 0, 0, 0.1)",
-    },
-    timelineTitle: {
-      fontSize: 16,
-      fontWeight: "700",
-      color: isDark ? "#fff" : "#333",
-      marginBottom: 16,
-    },
-    timelineItem: {
-      flexDirection: "row",
-      marginBottom: 16,
-    },
-    timelineLine: {
-      alignItems: "center",
-      width: 24,
-      marginRight: 12,
-    },
-    timelineDot: {
-      width: 12,
-      height: 12,
-      borderRadius: 6,
-      backgroundColor: "#007AFF",
-    },
-    timelineConnector: {
-      width: 2,
-      flex: 1,
-      backgroundColor: isDark ? "#2a2a4e" : "#e0e0e0",
-      marginVertical: 4,
-    },
-    timelineContent: {
-      flex: 1,
-      paddingBottom: 8,
-    },
-    timelineText: {
-      fontSize: 14,
-      color: isDark ? "#fff" : "#333",
-    },
-    timelineMeta: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#999",
-      marginTop: 4,
-    },
-    // Action buttons
-    actionRow: {
-      flexDirection: "row",
       gap: 12,
-      marginBottom: 16,
+      padding: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
     },
-    actionButton: {
-      flex: 1,
-      flexDirection: "row",
+    statusIcon: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       alignItems: "center",
       justifyContent: "center",
-      paddingVertical: 12,
-      borderRadius: 12,
-      gap: 8,
     },
-    actionButtonText: {
+    statusLabel: {
+      fontSize: 14,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    statusHint: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 1,
+    },
+    currentChip: {
+      borderRadius: 999,
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+    },
+    currentChipText: {
+      color: "#fff",
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    locationRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 8,
+      marginTop: 12,
+    },
+    locationText: {
+      flex: 1,
       fontSize: 14,
       fontWeight: "600",
-      color: "#fff",
+      lineHeight: 20,
+      color: colors.text,
     },
-    // Map preview
-    locationMap: {
+    map: {
       marginTop: 12,
     },
     mapCaption: {
       fontSize: 12,
-      color: isDark ? "#888" : "#999",
-      marginTop: 6,
+      color: colors.muted,
+      marginTop: 8,
+    },
+    noMap: {
+      fontSize: 13,
+      color: colors.muted,
+      marginTop: 8,
+    },
+    messageInput: {
+      marginTop: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.soft,
+      borderRadius: 10,
+      padding: 12,
+      fontSize: 14,
+      color: colors.text,
+      minHeight: 96,
+      textAlignVertical: "top",
+      ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {}),
+    },
+    sendButton: {
+      marginTop: 10,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.accent,
+      paddingVertical: 12,
+      borderRadius: 10,
+    },
+    sendButtonText: {
+      color: isDark ? "#0a0a0f" : "#fff",
+      fontSize: 14,
+      fontWeight: "700",
     },
   });
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View
-          style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-        >
-          <ActivityIndicator size="large" color="#007AFF" />
+      <View
+        style={styles.page}
+        onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}
+      >
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.accent} />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
+  // Back to wherever the admin came from, or to the list when the page was
+  // opened straight from a link.
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/admin/incidents");
+  };
+
   if (!incident) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View
-          style={{
-            flex: 1,
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 32,
-          }}
-        >
-          <Ionicons
-            name="document-text-outline"
-            size={64}
-            color={isDark ? "#555" : "#ccc"}
-          />
-          <Text
-            style={{
-              color: isDark ? "#888" : "#999",
-              marginTop: 12,
-              fontSize: 16,
-            }}
-          >
-            Incident not found
-          </Text>
-          <TouchableOpacity
-            style={{ marginTop: 16 }}
-            onPress={() => router.back()}
-          >
-            <Text style={{ color: "#007AFF", fontWeight: "600" }}>Go Back</Text>
+      <View style={styles.page}>
+        <View style={styles.centered}>
+          <Ionicons name="document-text-outline" size={56} color={colors.muted} />
+          <Text style={styles.notFound}>Incident not found</Text>
+          <TouchableOpacity style={styles.linkButton} onPress={goBack}>
+            <Text style={styles.linkButtonText}>Back to reports</Text>
           </TouchableOpacity>
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
   const injuryBadge = getInjuryBadge(injuryLabel(incident.injuryLevel));
   const incidentLevel = incidentLevelOf(incident);
+  const currentStatus = incident.status || "pending";
   const currentStatusLabel =
-    STATUS_OPTIONS.find((o) => o.key === (incident.status || "pending"))
-      ?.label ?? "Pending";
+    STATUS_OPTIONS.find((o) => o.key === currentStatus)?.label ?? "Pending";
   const locationText =
     (needsAddress && addressForPoint) || incident.location || "Not provided";
+  const title = incident.category || incident.situation || "Incident Report";
+  const reference = reportReference(incident.id);
+  const agency = incident.involvedAgency || incident.agency;
+  const submitted = incident.createdAt?.toDate?.();
+  const reporterName = reporterProfile?.name || incident.userEmail || "Anonymous";
+  // When the status last changed: only status changes write it after the
+  // report is sent.
+  const created = submitted?.getTime() ?? 0;
+  const changed = incident.updatedAt?.toDate?.();
+  const statusChangedAt =
+    currentStatus !== "pending" && changed && changed.getTime() > created + 1000
+      ? changed
+      : null;
+
+  const detail = (
+    icon: keyof typeof Ionicons.glyphMap,
+    label: string,
+    value: ReactNode,
+  ) => (
+    <View
+      style={[styles.detailItem, { width: detailColumns === 2 ? "50%" : "100%" }]}
+    >
+      <View style={styles.detailIcon}>
+        <Ionicons name={icon} size={16} color={colors.accent} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.detailLabel}>{label}</Text>
+        {typeof value === "string" ? (
+          <Text style={styles.detailValue}>{value}</Text>
+        ) : (
+          value
+        )}
+      </View>
+    </View>
+  );
+
+  const summaryCard = (
+    <View style={[styles.card, styles.padded]}>
+      <View style={styles.summaryTop}>
+        <View style={styles.summaryIcon}>
+          <Ionicons name="alert-circle-outline" size={22} color={colors.accent} />
+        </View>
+        <View style={styles.summaryText}>
+          <Text style={styles.summaryTitle}>{title}</Text>
+          <View style={styles.tags}>
+            <View style={styles.reference}>
+              <Text style={styles.referenceText}>#{reference}</Text>
+            </View>
+            {agency ? (
+              <View style={[styles.pill, { backgroundColor: agencyColor(agency) }]}>
+                <Text style={styles.pillText}>{agency}</Text>
+              </View>
+            ) : null}
+            {incidentLevel ? (
+              <IncidentLevelBadge level={incidentLevel} isDark={isDark} />
+            ) : null}
+            {incident.injuryLevel ? (
+              <View style={[styles.tag, { backgroundColor: injuryBadge.bg }]}>
+                <Text style={[styles.tagText, { color: injuryBadge.text }]}>
+                  Injury: {injuryBadge.label}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.summaryMeta}>
+            {submitted ? `Submitted ${formatReportTime(submitted)} · ` : ""}
+            Reported by {reporterName}
+          </Text>
+        </View>
+        <View
+          style={[styles.bigPill, { backgroundColor: reportStatusColor(currentStatus) }]}
+        >
+          <Text style={styles.bigPillText}>{currentStatusLabel}</Text>
+        </View>
+      </View>
+      {incident.description ? (
+        <Text style={styles.description}>{incident.description}</Text>
+      ) : null}
+    </View>
+  );
+
+  const videoCard = (
+    <View style={styles.card}>
+      <View style={styles.cardHead}>
+        <Text style={styles.cardTitle}>INCIDENT VIDEO</Text>
+      </View>
+      {playableVideoUrl ? (
+        <IncidentVideoPlayer
+          uri={playableVideoUrl}
+          style={styles.video}
+          contentFit="contain"
+        />
+      ) : (
+        <View style={[styles.video, styles.noVideo]}>
+          <Ionicons name="videocam-off-outline" size={36} color={colors.muted} />
+          <Text style={styles.noVideoText}>
+            {incident.videoUrl
+              ? "Video isn't available on this device"
+              : "No video attached"}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+
+  const statusCard = (
+    <View style={[styles.card, styles.padded]}>
+      <Text style={styles.cardTitle}>UPDATE STATUS</Text>
+      <Text style={styles.cardSub}>
+        Tap a status to change it.
+        {incident.userId ? " The reporter is told right away." : ""}
+      </Text>
+      <View style={styles.statusList}>
+        {STATUS_OPTIONS.map((option) => {
+          const isCurrent = currentStatus === option.key;
+          return (
+            <TouchableOpacity
+              key={option.key}
+              style={[
+                styles.statusOption,
+                isCurrent && {
+                  borderColor: option.color,
+                  backgroundColor: `${option.color}14`,
+                },
+                updatingStatus && !isCurrent && { opacity: 0.5 },
+              ]}
+              onPress={() => !isCurrent && handleStatusUpdate(option.key)}
+              disabled={isCurrent || updatingStatus}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isCurrent
+                  ? `${option.label}, the current status`
+                  : `Change status to ${option.label}`
+              }
+            >
+              <View style={[styles.statusIcon, { backgroundColor: `${option.color}1F` }]}>
+                <Ionicons name={option.icon} size={18} color={option.color} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.statusLabel}>{option.label}</Text>
+                <Text style={styles.statusHint}>{option.hint}</Text>
+              </View>
+              {isCurrent ? (
+                <View style={[styles.currentChip, { backgroundColor: option.color }]}>
+                  <Text style={styles.currentChipText}>Current</Text>
+                </View>
+              ) : (
+                <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+              )}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  const detailsCard = (
+    <View style={[styles.card, styles.padded]}>
+      <Text style={styles.cardTitle}>REPORT DETAILS</Text>
+      <View style={styles.details}>
+        {detail(
+          "person-outline",
+          "Reported by",
+          <>
+            <Text style={styles.detailValue}>{reporterName}</Text>
+            {reporterProfile?.name && incident.userEmail ? (
+              <Text style={styles.detailSub}>{incident.userEmail}</Text>
+            ) : null}
+            {reporterProfile?.phoneNumber ? (
+              <Text
+                style={[styles.detailSub, styles.phoneLink]}
+                onPress={() =>
+                  Linking.openURL(`tel:${reporterProfile.phoneNumber}`).catch(() => {})
+                }
+                accessibilityRole="link"
+              >
+                {reporterProfile.phoneNumber}
+              </Text>
+            ) : null}
+          </>,
+        )}
+        {detail("alert-circle-outline", "Incident", incident.category || "Not specified")}
+        {/* The same reference the reporter sees on their report. */}
+        {detail("pricetag-outline", "Reference No.", `#${reference}`)}
+        {detail(
+          "calendar-outline",
+          "Submitted",
+          submitted ? formatReportTime(submitted) : "Unknown date",
+        )}
+        {incidentLevel
+          ? detail(
+              "flag-outline",
+              "Incident Level",
+              <IncidentLevelBadge
+                level={incidentLevel}
+                isDark={isDark}
+                style={{ marginTop: 3 }}
+              />,
+            )
+          : null}
+        {incident.injuryLevel
+          ? detail(
+              "medkit-outline",
+              "Injury Level",
+              <View
+                style={[
+                  styles.tag,
+                  { backgroundColor: injuryBadge.bg, alignSelf: "flex-start", marginTop: 3 },
+                ]}
+              >
+                <Text style={[styles.tagText, { color: injuryBadge.text }]}>
+                  {injuryBadge.label}
+                </Text>
+              </View>,
+            )
+          : null}
+        {agency
+          ? detail(
+              "shield-outline",
+              "Involved Agency",
+              <>
+                <Text style={styles.detailValue}>{agency}</Text>
+                {agencyName(agency) !== agency ? (
+                  <Text style={styles.detailSub}>{agencyName(agency)}</Text>
+                ) : null}
+              </>,
+            )
+          : null}
+        {statusChangedAt
+          ? detail(
+              "time-outline",
+              currentStatus === "resolved" ? "Resolved" : "Status changed",
+              formatReportTime(statusChangedAt),
+            )
+          : null}
+      </View>
+    </View>
+  );
+
+  const locationCard = (
+    <View style={[styles.card, styles.padded]}>
+      <Text style={styles.cardTitle}>LOCATION</Text>
+      <View style={styles.locationRow}>
+        <Ionicons name="location-outline" size={18} color={reportStatusColor("resolved")} />
+        <Text style={styles.locationText}>{locationText}</Text>
+      </View>
+      {coords ? (
+        <>
+          <LocationMap
+            coords={coords}
+            accuracy={incident.locationAccuracy}
+            label={locationText}
+            height={twoColumns ? 240 : 200}
+            isDark={isDark}
+            style={styles.map}
+            actionLabel="View on map"
+            onPress={() =>
+              router.push({
+                pathname: "/admin/map",
+                params: { focus: incident.id },
+              } as any)
+            }
+          />
+          <Text style={styles.mapCaption}>
+            {formatCoordinates(coords)}
+            {incident.locationSource === "adjusted"
+              ? " · pin placed by the reporter"
+              : incident.locationAccuracy
+                ? ` · accurate to about ${formatDistance(incident.locationAccuracy)}`
+                : ""}
+          </Text>
+        </>
+      ) : (
+        <Text style={styles.noMap}>This report has no saved position to show on a map.</Text>
+      )}
+    </View>
+  );
+
+  const messageCard = (
+    <View style={[styles.card, styles.padded]}>
+      <Text style={styles.cardTitle}>MESSAGE TO REPORTER</Text>
+      <Text style={styles.cardSub}>They get it in the Inbox of their app.</Text>
+      <TextInput
+        style={styles.messageInput}
+        value={comment}
+        onChangeText={setComment}
+        placeholder="Write a message to the reporter..."
+        placeholderTextColor={colors.muted}
+        multiline
+        accessibilityLabel="Message to the reporter"
+      />
+      <TouchableOpacity
+        style={[styles.sendButton, (postingComment || !comment.trim()) && { opacity: 0.5 }]}
+        onPress={handleComment}
+        disabled={postingComment || !comment.trim()}
+        accessibilityRole="button"
+      >
+        <Ionicons name="send" size={15} color={isDark ? "#0a0a0f" : "#fff"} />
+        <Text style={styles.sendButtonText}>
+          {postingComment ? "Sending..." : "Send Message"}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View
+      style={styles.page}
+      onLayout={(event) => setPageWidth(event.nativeEvent.layout.width)}
+    >
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
-        <View style={styles.header}>
+        <View style={styles.pageHeader}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => router.back()}
+            onPress={goBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
           >
-            <Ionicons
-              name="arrow-back"
-              size={24}
-              color={isDark ? "#fff" : "#333"}
-            />
+            <Ionicons name="arrow-back" size={20} color={colors.text} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            Incident Details
-          </Text>
-          <View
-            style={[
-              styles.headerStatus,
-              { backgroundColor: getStatusColor(incident.status) },
-            ]}
-          >
-            <Text style={styles.headerStatusText}>
-              {(incident.status || "pending").replace("_", " ")}
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pageTitle}>Incident Details</Text>
+            <Text style={styles.pageSub} numberOfLines={1}>
+              Incident Reports › #{reference}
             </Text>
           </View>
         </View>
 
-        {/* Banner Video */}
-        {playableVideoUrl ? (
-          <IncidentVideoPlayer
-            uri={playableVideoUrl}
-            style={
-              Platform.OS === "web" ? styles.imageBannerWeb : styles.imageBanner
-            }
-            contentFit="contain"
-          />
+        {summaryCard}
+
+        {twoColumns ? (
+          <View style={styles.columns}>
+            <View style={styles.mainColumn}>
+              {videoCard}
+              {detailsCard}
+            </View>
+            <View style={styles.sideColumn}>
+              {statusCard}
+              {locationCard}
+              {messageCard}
+            </View>
+          </View>
         ) : (
-          <View style={styles.imagePlaceholder}>
-            <Ionicons
-              name="videocam-outline"
-              size={48}
-              color={isDark ? "#555" : "#ccc"}
-            />
-            <Text
-              style={{
-                color: isDark ? "#555" : "#ccc",
-                marginTop: 8,
-                fontSize: 14,
-              }}
-            >
-              {incident.videoUrl
-                ? "Video isn't available on this device"
-                : "No video attached"}
-            </Text>
+          <View style={styles.stack}>
+            {videoCard}
+            {statusCard}
+            {detailsCard}
+            {locationCard}
+            {messageCard}
           </View>
         )}
-
-        <View style={styles.content}>
-          {/* Status Actions */}
-          <View style={styles.statusActions}>
-            {STATUS_OPTIONS.map((option) => {
-              const isCurrent = incident.status === option.key;
-              return (
-                <TouchableOpacity
-                  key={option.key}
-                  style={[
-                    styles.statusButton,
-                    { borderColor: option.color },
-                    isCurrent && { backgroundColor: option.color + "20" },
-                    updatingStatus && !isCurrent && { opacity: 0.5 },
-                  ]}
-                  onPress={() => !isCurrent && handleStatusUpdate(option.key)}
-                  disabled={isCurrent || updatingStatus}
-                >
-                  <Ionicons
-                    name={option.icon}
-                    size={20}
-                    color={isCurrent ? option.color : isDark ? "#888" : "#666"}
-                  />
-                  <Text
-                    style={[
-                      styles.statusButtonText,
-                      {
-                        color: isCurrent
-                          ? option.color
-                          : isDark
-                            ? "#888"
-                            : "#666",
-                      },
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Incident Info */}
-          <View style={styles.infoCard}>
-            <Text style={styles.infoTitle}>
-              {incident.category || incident.situation || "Incident Report"}
-            </Text>
-            {incident.description && (
-              <Text style={styles.infoDescription}>{incident.description}</Text>
-            )}
-
-            <View style={styles.infoRow}>
-              <Ionicons
-                name="person-outline"
-                size={18}
-                color="#007AFF"
-                style={styles.infoIcon}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.infoLabel}>Reported by</Text>
-                <Text style={styles.infoValue}>
-                  {reporterProfile?.name || incident.userEmail || "Anonymous"}
-                </Text>
-                {reporterProfile?.name && incident.userEmail ? (
-                  <Text style={styles.infoSub}>{incident.userEmail}</Text>
-                ) : null}
-                {reporterProfile?.phoneNumber ? (
-                  <Text
-                    style={[styles.infoSub, styles.phoneLink]}
-                    onPress={() =>
-                      Linking.openURL(`tel:${reporterProfile.phoneNumber}`).catch(() => {})
-                    }
-                    accessibilityRole="link"
-                  >
-                    {reporterProfile.phoneNumber}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={styles.infoRow}>
-              <Ionicons
-                name="alert-circle-outline"
-                size={18}
-                color="#FF9500"
-                style={styles.infoIcon}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.infoLabel}>Incident</Text>
-                <Text style={styles.infoValue}>
-                  {incident.category || "Not specified"}
-                </Text>
-              </View>
-            </View>
-
-            {incidentLevel ? (
-              <View style={styles.infoRow}>
-                <Ionicons
-                  name="flag-outline"
-                  size={18}
-                  color="#007AFF"
-                  style={styles.infoIcon}
-                />
-                <View>
-                  <Text style={styles.infoLabel}>Incident Level</Text>
-                  <IncidentLevelBadge
-                    level={incidentLevel}
-                    isDark={isDark}
-                    style={{ marginTop: 2 }}
-                  />
-                </View>
-              </View>
-            ) : null}
-
-            {incident.injuryLevel ? (
-              <View style={styles.infoRow}>
-                <Ionicons
-                  name="medkit-outline"
-                  size={18}
-                  color="#FF3B30"
-                  style={styles.infoIcon}
-                />
-                <View>
-                  <Text style={styles.infoLabel}>Injury Level</Text>
-                  <View
-                    style={[
-                      styles.injuryBadge,
-                      { backgroundColor: injuryBadge.bg, marginTop: 2 },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.injuryBadgeText,
-                        { color: injuryBadge.text },
-                      ]}
-                    >
-                      {injuryBadge.label}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            ) : null}
-
-            <View style={styles.infoRow}>
-              <Ionicons
-                name="location-outline"
-                size={18}
-                color="#34C759"
-                style={styles.infoIcon}
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.infoLabel}>Location</Text>
-                <Text style={styles.infoValue}>{locationText}</Text>
-                {coords && (
-                  <>
-                    <LocationMap
-                      coords={coords}
-                      accuracy={incident.locationAccuracy}
-                      label={locationText}
-                      height={200}
-                      isDark={isDark}
-                      style={styles.locationMap}
-                      actionLabel="View on map"
-                      onPress={() =>
-                        router.push({
-                          pathname: "/admin/map",
-                          params: { focus: incident.id },
-                        } as any)
-                      }
-                    />
-                    <Text style={styles.mapCaption}>
-                      {formatCoordinates(coords)}
-                      {incident.locationSource === "adjusted"
-                        ? " · pin placed by the reporter"
-                        : incident.locationAccuracy
-                          ? ` · accurate to about ${formatDistance(incident.locationAccuracy)}`
-                          : ""}
-                    </Text>
-                  </>
-                )}
-              </View>
-            </View>
-
-            <View style={styles.infoRow}>
-              <Ionicons
-                name="calendar-outline"
-                size={18}
-                color="#FF9500"
-                style={styles.infoIcon}
-              />
-              <View>
-                <Text style={styles.infoLabel}>Submitted</Text>
-                <Text style={styles.infoValue}>
-                  {incident.createdAt?.toDate?.()?.toLocaleString() ||
-                    "Unknown date"}
-                </Text>
-              </View>
-            </View>
-
-            {(incident.agency || incident.involvedAgency) && (
-              <View style={styles.infoRow}>
-                <Ionicons
-                  name="shield-outline"
-                  size={18}
-                  color="#AF52DE"
-                  style={styles.infoIcon}
-                />
-                <View>
-                  <Text style={styles.infoLabel}>Involved Agency</Text>
-                  <Text style={styles.infoValue}>
-                    {incident.involvedAgency || incident.agency}
-                  </Text>
-                </View>
-              </View>
-            )}
-          </View>
-
-          {/* Message to reporting user */}
-          <View style={styles.commentSection}>
-            <Text style={styles.commentTitle}>Message to User</Text>
-            <TextInput
-              style={styles.commentInput}
-              value={comment}
-              onChangeText={setComment}
-              placeholder="Write a message to the reporter..."
-              placeholderTextColor={isDark ? "#666" : "#999"}
-              multiline
-            />
-            <TouchableOpacity
-              style={[
-                styles.commentButton,
-                (postingComment || !comment.trim()) && { opacity: 0.5 },
-              ]}
-              onPress={handleComment}
-              disabled={postingComment || !comment.trim()}
-            >
-              <Text style={styles.commentButtonText}>
-                {postingComment ? "Sending..." : "Send Message"}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
       </ScrollView>
 
       {statusTarget ? (
@@ -929,6 +1043,6 @@ export default function IncidentDetailScreen() {
           onClose={closeStatusDialog}
         />
       ) : null}
-    </SafeAreaView>
+    </View>
   );
 }

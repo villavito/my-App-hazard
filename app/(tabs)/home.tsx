@@ -17,11 +17,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import {
   LatestReportCard,
   type LatestReportState,
+  ReportCountsPill,
 } from "../../components/LatestReportCard";
 import { WeatherWarningCard } from "../../components/WeatherWarningCard";
+import { dashboardColors } from "../../constants/dashboardColors";
 import { useAuth } from "../../contexts/AuthContext";
 import { getLatestUserIncident } from "../../services/firestoreService";
 import { showAlert } from "../../utils/crossPlatformAlert";
+import { lookupTownName } from "../../utils/location";
 import { useColorScheme } from "../../utils/useColorScheme";
 import {
   getRainChance,
@@ -97,6 +100,11 @@ export default function HomeScreen() {
   } | null>(null);
   // When the weather was last requested, for the half-hourly refresh.
   const weatherRequestedAt = useRef(0);
+  // The town and province the weather is for ("Ipil, Zamboanga Sibugay"),
+  // shown above the cards; null hides it.
+  const [townName, setTownName] = useState<string | null>(null);
+  // Counts town lookups, so an answer for an older position is dropped.
+  const townLookupId = useRef(0);
   const [latestReport, setLatestReport] = useState<LatestReportState>({
     status: "loading",
   });
@@ -178,6 +186,12 @@ export default function HomeScreen() {
           clearTimeout(timeoutId);
         }
       }
+
+      // Name the town alongside the weather, without holding the weather up.
+      const lookupId = ++townLookupId.current;
+      lookupTownName(position.coords).then((name) => {
+        if (lookupId === townLookupId.current) setTownName(name);
+      });
 
       const url = `https://api.open-meteo.com/v1/forecast?latitude=${position.coords.latitude}&longitude=${position.coords.longitude}&current=temperature_2m,relative_humidity_2m,weather_code&${HOURLY_FORECAST_QUERY}`;
 
@@ -288,6 +302,8 @@ export default function HomeScreen() {
       .slice(0, 2);
   };
 
+  const colors = dashboardColors(isDark);
+
   const styles = StyleSheet.create({
     container: {
       flex: 1,
@@ -330,84 +346,149 @@ export default function HomeScreen() {
       fontSize: 18,
       fontWeight: "700",
     },
-    widgetRow: {
-      flexDirection: "row",
-      paddingHorizontal: 20,
-      marginTop: 20,
-      gap: 10,
-    },
-    widgetCard: {
-      flex: 1,
-      backgroundColor: isDark ? "#1a1a1a" : "#fff",
-      borderRadius: 14,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      justifyContent: "center",
-      boxShadow: "0px 1px 3px rgba(0, 0, 0, 0.1)",
-    },
-    dateCardMonth: {
-      fontSize: 13,
-      fontWeight: "700",
-      color: "#7a5f4a",
-      letterSpacing: 1,
-    },
-    dateCardDay: {
-      fontSize: 20,
-      fontWeight: "800",
-      color: isDark ? "#fff" : "#000",
-    },
-    dateCardWeekday: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#666",
-      marginTop: 2,
-    },
-    weatherCardTop: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-    },
-    weatherTemp: {
-      fontSize: 20,
-      fontWeight: "800",
-      color: isDark ? "#fff" : "#000",
-    },
-    weatherLabel: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#666",
-      marginTop: 2,
-    },
-    weatherDetail: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#666",
-      marginTop: 1,
-    },
-    weatherRain: {
-      color: "#007AFF",
-      fontWeight: "600",
-    },
-    weatherErrorText: {
-      fontSize: 12,
-      color: isDark ? "#888" : "#666",
-      marginTop: 6,
-    },
-    fullWidthRow: {
-      paddingHorizontal: 20,
-      marginTop: 10,
-    },
     section: {
       paddingHorizontal: 20,
       marginTop: 24,
     },
+    // On a narrow phone the town moves under the title instead of squeezing.
     sectionHeader: {
       flexDirection: "row",
+      flexWrap: "wrap",
       justifyContent: "space-between",
       alignItems: "center",
+      columnGap: 12,
+      rowGap: 4,
       marginBottom: 14,
     },
     sectionTitle: {
-      fontSize: 18,
+      fontSize: 14,
       fontWeight: "700",
-      color: isDark ? "#fff" : "#000",
+      letterSpacing: 0.5,
+      color: colors.text,
+    },
+    townRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      flexShrink: 1,
+    },
+    townText: {
+      fontSize: 13,
+      color: colors.muted,
+      flexShrink: 1,
+    },
+    widgetRow: {
+      flexDirection: "row",
+      gap: 12,
+    },
+    widgetCard: {
+      flex: 1,
+      backgroundColor: colors.card,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 16,
+    },
+    // Label at the top, date at the bottom, level with the weather card.
+    dateCard: {
+      justifyContent: "space-between",
+      gap: 16,
+    },
+    cardTopRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 6,
+    },
+    cardLabel: {
+      fontSize: 11,
+      fontWeight: "700",
+      letterSpacing: 1,
+      color: colors.label,
+    },
+    chip: {
+      backgroundColor: colors.chip,
+      borderRadius: 6,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    chipText: {
+      fontSize: 11,
+      fontWeight: "600",
+      color: colors.muted,
+    },
+    dateDay: {
+      fontSize: 30,
+      lineHeight: 36,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    dateMonth: {
+      fontSize: 14,
+      fontWeight: "700",
+      letterSpacing: 0.5,
+      color: colors.month,
+    },
+    dateWeekday: {
+      fontSize: 14,
+      color: colors.muted,
+    },
+    weatherTop: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    weatherTemp: {
+      fontSize: 28,
+      lineHeight: 34,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    weatherIconBox: {
+      width: 38,
+      height: 38,
+      borderRadius: 10,
+      backgroundColor: colors.accentTint,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    weatherLabel: {
+      fontSize: 14,
+      fontWeight: "500",
+      color: colors.secondary,
+      marginTop: 2,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.divider,
+      marginVertical: 12,
+    },
+    weatherDetail: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 2,
+    },
+    weatherRain: {
+      color: colors.accentText,
+      fontWeight: "600",
+    },
+    // The spinner, or what went wrong, in the middle of the weather card.
+    weatherCentered: {
+      flex: 1,
+      minHeight: 60,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+    },
+    weatherErrorText: {
+      fontSize: 12,
+      color: colors.muted,
+      textAlign: "center",
+    },
+    warningCard: {
+      marginTop: 12,
     },
   });
 
@@ -443,117 +524,163 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* DASHBOARD */}
+        {/* DASHBOARD OVERVIEW */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>DASHBOARD</Text>
-          </View>
-        </View>
-
-        {/* Date & Weather */}
-        <View style={styles.widgetRow}>
-          <View style={styles.widgetCard}>
-            <Text style={styles.dateCardDay}>
-              <Text style={styles.dateCardMonth}>
-                {new Date()
-                  .toLocaleDateString("en-US", { month: "short" })
-                  .toUpperCase()}{" "}
-              </Text>
-              {new Date().getDate()}
-            </Text>
-            <Text style={styles.dateCardWeekday}>
-              {new Date().toLocaleDateString("en-US", { weekday: "long" })}
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.widgetCard}
-            activeOpacity={weatherLoading || weather ? 1 : 0.6}
-            disabled={weatherLoading || !!weather}
-            onPress={() => {
-              if (!weatherPermissionBlocked) {
-                fetchWeather();
-                return;
-              }
-              if (Platform.OS === "web") {
-                showAlert(
-                  "Location Blocked",
-                  "Your browser has blocked location for this site. Click the lock/site-info icon next to the address bar, set Location to Allow, then reload the page.",
-                );
-                return;
-              }
-              Linking.openSettings();
-            }}
-          >
-            {weatherLoading ? (
-              <ActivityIndicator size="small" color="#007AFF" />
-            ) : weather ? (
-              <>
-                <View style={styles.weatherCardTop}>
-                  <Text style={styles.weatherTemp}>
-                    {weather.temperature}°C
-                  </Text>
-                  <Ionicons
-                    name={describeWeatherCode(weather.code).icon}
-                    size={22}
-                    color="#007AFF"
-                  />
-                </View>
-                <Text style={styles.weatherLabel}>
-                  {describeWeatherCode(weather.code).label}
+            <Text style={styles.sectionTitle}>DASHBOARD OVERVIEW</Text>
+            {townName ? (
+              <View
+                style={styles.townRow}
+                accessible
+                accessibilityLabel={`Location: ${townName}`}
+              >
+                <Ionicons
+                  name="location-outline"
+                  size={14}
+                  color={colors.accent}
+                />
+                <Text style={styles.townText} numberOfLines={1}>
+                  {townName}
                 </Text>
-                {weather.feelsLike != null ? (
-                  <Text style={styles.weatherDetail}>
-                    Feels like {weather.feelsLike}°C
-                  </Text>
-                ) : null}
-                {weather.rain ? (
-                  <Text
-                    style={[
-                      styles.weatherDetail,
-                      (weather.rain.likely || rainWarned) && styles.weatherRain,
-                    ]}
-                  >
-                    {weather.rain.likely
-                      ? `Rain ${weather.rain.percent}% by ${new Date(
-                          weather.rain.at,
-                        )
-                          .toLocaleTimeString("en-US", { hour: "numeric" })
-                          .replace(/\s/g, " ")}`
-                      : rainWarned
-                        ? "Rain possible"
-                        : "No rain expected"}
-                  </Text>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <Ionicons name="cloud-offline-outline" size={22} color="#888" />
-                <Text style={styles.weatherErrorText}>{weatherError}</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {warnings && (
-          <View style={styles.fullWidthRow}>
-            <WeatherWarningCard
-              warnings={warnings.list}
-              checkedAt={warnings.checkedAt}
-              isDark={isDark}
-            />
+              </View>
+            ) : null}
           </View>
-        )}
+
+          {/* Date & Weather */}
+          <View style={styles.widgetRow}>
+            <View style={[styles.widgetCard, styles.dateCard]}>
+              <View style={styles.cardTopRow}>
+                <Text style={styles.cardLabel}>TODAY</Text>
+                <View style={styles.chip}>
+                  <Text style={styles.chipText}>Local Time</Text>
+                </View>
+              </View>
+              <View>
+                <Text style={styles.dateDay}>
+                  <Text style={styles.dateMonth}>
+                    {new Date()
+                      .toLocaleDateString("en-US", { month: "short" })
+                      .toUpperCase()}{" "}
+                  </Text>
+                  {new Date().getDate()}
+                </Text>
+                <Text style={styles.dateWeekday}>
+                  {new Date().toLocaleDateString("en-US", { weekday: "long" })}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.widgetCard}
+              activeOpacity={weatherLoading || weather ? 1 : 0.6}
+              disabled={weatherLoading || !!weather}
+              onPress={() => {
+                if (!weatherPermissionBlocked) {
+                  fetchWeather();
+                  return;
+                }
+                if (Platform.OS === "web") {
+                  showAlert(
+                    "Location Blocked",
+                    "Your browser has blocked location for this site. Click the lock/site-info icon next to the address bar, set Location to Allow, then reload the page.",
+                  );
+                  return;
+                }
+                Linking.openSettings();
+              }}
+            >
+              {weatherLoading ? (
+                <View style={styles.weatherCentered}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                </View>
+              ) : weather ? (
+                <>
+                  <View style={styles.weatherTop}>
+                    <Text style={styles.weatherTemp}>
+                      {weather.temperature}°C
+                    </Text>
+                    <View style={styles.weatherIconBox}>
+                      <Ionicons
+                        name={describeWeatherCode(weather.code).icon}
+                        size={22}
+                        color={colors.accent}
+                      />
+                    </View>
+                  </View>
+                  <Text style={styles.weatherLabel}>
+                    {describeWeatherCode(weather.code).label}
+                  </Text>
+                  {weather.feelsLike != null || weather.rain ? (
+                    <View style={styles.divider} />
+                  ) : null}
+                  {weather.feelsLike != null ? (
+                    <Text style={styles.weatherDetail}>
+                      Feels like {weather.feelsLike}°C
+                    </Text>
+                  ) : null}
+                  {weather.rain ? (
+                    <Text
+                      style={[
+                        styles.weatherDetail,
+                        (weather.rain.likely || rainWarned) &&
+                          styles.weatherRain,
+                      ]}
+                    >
+                      {weather.rain.likely
+                        ? `Rain ${weather.rain.percent}% by ${new Date(
+                            weather.rain.at,
+                          )
+                            .toLocaleTimeString("en-US", { hour: "numeric" })
+                            .replace(/\s/g, " ")}`
+                        : rainWarned
+                          ? "Rain possible"
+                          : "No rain expected"}
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <View style={styles.weatherCentered}>
+                  <Ionicons
+                    name="cloud-offline-outline"
+                    size={22}
+                    color={colors.label}
+                  />
+                  <Text style={styles.weatherErrorText}>{weatherError}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          {warnings && (
+            <View style={styles.warningCard}>
+              <WeatherWarningCard
+                warnings={warnings.list}
+                checkedAt={warnings.checkedAt}
+                isDark={isDark}
+              />
+            </View>
+          )}
+        </View>
 
         {/* MY LATEST REPORT */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>MY LATEST REPORT</Text>
+            {latestReport.status === "ready" && latestReport.total > 0 ? (
+              <ReportCountsPill
+                open={latestReport.total - latestReport.resolved}
+                resolved={latestReport.resolved}
+                isDark={isDark}
+              />
+            ) : null}
           </View>
           <LatestReportCard
             state={latestReport}
             isDark={isDark}
             onOpenReports={() => router.navigate("/my-reports")}
+            onOpenTimeline={(id) =>
+              router.push({ pathname: "/report-timeline", params: { id } })
+            }
           />
         </View>
 

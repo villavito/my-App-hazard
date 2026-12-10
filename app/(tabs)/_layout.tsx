@@ -243,6 +243,9 @@ export default function TabLayout() {
         options={{
           title: "Settings",
           tabBarIcon: renderIcon("settings-outline"),
+          // Its pages (Edit Profile, Help Center...) open inside the tab.
+          // Leaving the tab closes them, so coming back shows the list.
+          popToTopOnBlur: true,
         }}
       />
     </Tabs>

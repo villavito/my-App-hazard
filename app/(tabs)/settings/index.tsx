@@ -10,9 +10,9 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useAuth } from "../../contexts/AuthContext";
-import { signOutUser } from "../../services/authService";
-import { useColorScheme } from "../../utils/useColorScheme";
+import { useAuth } from "../../../contexts/AuthContext";
+import { signOutUser } from "../../../services/authService";
+import { useColorScheme } from "../../../utils/useColorScheme";
 
 type SettingItem = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -33,20 +33,20 @@ export default function SettingsScreen() {
       icon: "person-outline",
       label: "Edit Profile",
       type: "link",
-      route: "/profile",
+      route: "/settings/profile",
     },
     {
       // The Help Center sends people here ("Settings > Change Password").
       icon: "key-outline",
       label: "Change Password",
       type: "link",
-      route: "/change-password",
+      route: "/settings/change-password",
     },
     {
       icon: "shield-checkmark-outline",
       label: "Privacy & Security",
       type: "link",
-      route: "/privacy-security",
+      route: "/settings/privacy-security",
     },
   ];
 
@@ -55,19 +55,19 @@ export default function SettingsScreen() {
       icon: "help-circle-outline",
       label: "Help Center",
       type: "link",
-      route: "/help-center",
+      route: "/settings/help-center",
     },
     {
       icon: "information-circle-outline",
       label: "About",
       type: "link",
-      route: "/about",
+      route: "/settings/about",
     },
     {
       icon: "document-text-outline",
       label: "Terms & Privacy",
       type: "link",
-      route: "/terms-privacy",
+      route: "/settings/terms-privacy",
     },
   ];
 
@@ -243,7 +243,7 @@ export default function SettingsScreen() {
 
         <TouchableOpacity
           style={styles.profileCard}
-          onPress={() => router.push("/profile")}
+          onPress={() => router.push("/settings/profile")}
         >
           <View style={styles.profileAvatar}>
             <Text style={styles.profileAvatarText}>

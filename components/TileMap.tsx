@@ -89,25 +89,42 @@ const BUBBLE = 36;
 const HALO = 48;
 const USER_HALO = 34;
 
-function clampZoom(zoom: number, max = MAX_ZOOM) {
-  return Math.min(max, Math.max(MIN_ZOOM, zoom));
+/**
+ * The furthest out the map may zoom at this size. The whole world has to be
+ * at least as wide and as tall as the map: on a wide screen it would
+ * otherwise repeat side by side, showing every continent twice.
+ */
+function minZoomFor(width: number, height: number) {
+  const fill = Math.ceil(
+    Math.log2(Math.max(width, height, TILE_SIZE) / TILE_SIZE),
+  );
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fill));
 }
 
-/** Keeps the view on the map: wraps sideways, stops at the top and bottom. */
-function clampCamera(camera: Camera, height: number): Camera {
-  const halfHeight = height / 2 / worldSize(camera.zoom);
+function clampZoom(zoom: number, min: number, max = MAX_ZOOM) {
+  return Math.min(max, Math.max(min, zoom));
+}
+
+/**
+ * Keeps the view on the map: zoomed in enough to fill it, wrapping sideways,
+ * stopping at the top and bottom.
+ */
+function clampCamera(camera: Camera, width: number, height: number): Camera {
+  const zoom = clampZoom(camera.zoom, minZoomFor(width, height));
+  const halfHeight = height / 2 / worldSize(zoom);
   const y =
     halfHeight >= 0.5
       ? 0.5
       : Math.min(1 - halfHeight, Math.max(halfHeight, camera.center.y));
   const x = ((camera.center.x % 1) + 1) % 1;
-  return { zoom: camera.zoom, center: { x, y } };
+  return { zoom, center: { x, y } };
 }
 
 function cameraFor(view: MapStartView, width: number, height: number): Camera {
   if ("center" in view) {
     return clampCamera(
-      { center: toWorld(view.center), zoom: clampZoom(Math.round(view.zoom)) },
+      { center: toWorld(view.center), zoom: Math.round(view.zoom) },
+      width,
       height,
     );
   }
@@ -126,6 +143,7 @@ function cameraFor(view: MapStartView, width: number, height: number): Camera {
   );
   const zoom = clampZoom(
     Math.floor(Math.log2(Math.max(scale, 1) / TILE_SIZE)),
+    minZoomFor(width, height),
     FIT_MAX_ZOOM,
   );
   return clampCamera(
@@ -136,6 +154,7 @@ function cameraFor(view: MapStartView, width: number, height: number): Camera {
         y: (minY + maxY) / 2 - PIN.height / 2 / worldSize(zoom),
       },
     },
+    width,
     height,
   );
 }
@@ -161,6 +180,7 @@ function cameraAbove(
         y: camera.center.y + (height - visible) / 2 / worldSize(camera.zoom),
       },
     },
+    width,
     height,
   );
 }
@@ -218,7 +238,7 @@ function zoomAround(
   width: number,
   height: number,
 ): Camera {
-  const next = clampZoom(zoom);
+  const next = clampZoom(zoom, minZoomFor(width, height));
   if (next === camera.zoom) return camera;
   const dx = x - width / 2;
   const dy = y - height / 2;
@@ -232,17 +252,25 @@ function zoomAround(
         y: camera.center.y + dy / before - dy / after,
       },
     },
+    width,
     height,
   );
 }
 
-function panBy(camera: Camera, dx: number, dy: number, height: number): Camera {
+function panBy(
+  camera: Camera,
+  dx: number,
+  dy: number,
+  width: number,
+  height: number,
+): Camera {
   const size = worldSize(camera.zoom);
   return clampCamera(
     {
       zoom: camera.zoom,
       center: { x: camera.center.x - dx / size, y: camera.center.y - dy / size },
     },
+    width,
     height,
   );
 }
@@ -370,6 +398,10 @@ export function TileMap({
     setFittedKey(null);
   }
   const containerRef = useRef<ComponentRef<typeof View>>(null);
+  // Set once the map is moved by hand. Until then a new size shows the start
+  // view again, fitted to that size: the first measurement can be of a tiny
+  // or minimised window, which left the whole world showing once it grew.
+  const [moved, setMoved] = useState(false);
   // Copies of state for the web wheel listener, which outlives renders.
   const sizeRef = useRef(size);
   // Where the map sits on the page, to turn touch positions into map ones.
@@ -406,9 +438,12 @@ export function TileMap({
     const { width, height } = event.nativeEvent.layout;
     sizeRef.current = { width, height };
     setSize({ width, height });
+    // Moved by hand, or showing a route: stay there.
+    const keepView = moved || fittedKey !== null;
     setCamera((current) =>
-      current
-        ? clampCamera(current, height)
+      current && keepView
+        ? // A bigger window can need a closer zoom to fill it.
+          clampCamera(current, width, height)
         : // Starting on one report: its card opens at once, so keep the pin
           // above the card rather than under it.
           "center" in startView
@@ -431,6 +466,7 @@ export function TileMap({
       if (Math.abs(travel) < WHEEL_STEP) return;
       const step = travel < 0 ? 1 : -1;
       travel = 0;
+      setMoved(true);
       const rect = node.getBoundingClientRect();
       const { width, height } = sizeRef.current;
       setCamera((current) =>
@@ -454,22 +490,27 @@ export function TileMap({
     y: point.pageY - origin.current.y,
   });
 
-  const zoomBy = (step: number) =>
+  const zoomBy = (step: number) => {
+    setMoved(true);
     setCamera((current) =>
       current &&
       zoomAround(current, current.zoom + step, size.width / 2, size.height / 2, size.width, size.height),
     );
+  };
 
-  const showAll = () =>
+  const showAll = () => {
+    setMoved(true);
     setCamera(cameraFor({ fit: markers.map((m) => m.coords) }, size.width, size.height));
+  };
 
   const select = (group: MarkerGroup) => {
+    setMoved(true);
     onSelect?.(group.markers.map((m) => m.id));
     // Keep the chosen pin in sight above whatever covers the bottom.
     const visibleBottom = size.height - bottomInset - 12;
     if (camera && group.y > visibleBottom) {
       const target = Math.min(visibleBottom - 40, size.height / 2);
-      setCamera(panBy(camera, 0, target - group.y, size.height));
+      setCamera(panBy(camera, 0, target - group.y, size.width, size.height));
     }
   };
 
@@ -480,6 +521,7 @@ export function TileMap({
       select(group);
       return;
     }
+    setMoved(true);
     setCamera(zoomAround(camera, camera.zoom + 2, group.x, group.y, size.width, size.height));
   };
 
@@ -526,6 +568,7 @@ export function TileMap({
         const apart = distance(touches[0], touches[1]);
         current.moved = true;
         current.pinched = true;
+        setMoved(true);
         if (current.pinchDistance === null) {
           current.pinchDistance = apart;
           return;
@@ -551,7 +594,8 @@ export function TileMap({
       const dy = touches[0].pageY - current.startY;
       if (!current.moved && Math.hypot(dx, dy) < DRAG_PX) return;
       current.moved = true;
-      setCamera(panBy(current.camera, dx, dy, size.height));
+      setMoved(true);
+      setCamera(panBy(current.camera, dx, dy, size.width, size.height));
     },
     onResponderRelease: (event: GestureResponderEvent) => {
       const current = drag.current;
@@ -569,6 +613,7 @@ export function TileMap({
         Math.hypot(point.x - previous.x, point.y - previous.y) < 30
       ) {
         lastTap.current = null;
+        setMoved(true);
         setCamera((cam) =>
           cam && zoomAround(cam, cam.zoom + 1, point.x, point.y, size.width, size.height),
         );

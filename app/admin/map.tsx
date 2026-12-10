@@ -39,7 +39,6 @@ import {
   formatDriveTime,
   getDevicePosition,
   openGoogleMapsDirections,
-  openWazeDirections,
   straightLineDistance,
 } from "../../utils/directions";
 import {
@@ -409,7 +408,7 @@ export default function IncidentMapScreen() {
         trip.routeFailed
           ? "the road route couldn't be loaded right now"
           : "no road route was found"
-      }. Google Maps or Waze can still guide you.${rough}`;
+      }. Google Maps can still guide you.${rough}`;
     }
   } else if (trip?.stage === "no-location") {
     tripMain =
@@ -420,8 +419,8 @@ export default function IncidentMapScreen() {
             Platform.OS === "web"
               ? "Allow location for this site"
               : "Allow location for this app in your phone's settings"
-          } to see the route from you. Google Maps and Waze still work.`
-        : "Google Maps and Waze can still guide you there.";
+          } to see the route from you. Google Maps still works.`
+        : "Google Maps can still guide you there.";
   }
 
   // How much of the map the details card covers, measured once it's drawn.
@@ -999,51 +998,34 @@ export default function IncidentMapScreen() {
             ) : null}
 
             {trip ? (
-              <>
-                {/* Turn-by-turn guidance is the navigation apps' job. */}
-                <View style={styles.cardActions}>
-                  <TouchableOpacity
-                    style={styles.primaryButton}
-                    onPress={() =>
-                      openGoogleMapsDirections(current.coords, tripFrom).catch(() =>
-                        showAlert("Error", "Could not open Google Maps."),
-                      )
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="Navigate with Google Maps"
-                  >
-                    <Ionicons name="navigate" size={16} color="#fff" />
-                    <Text style={styles.primaryButtonText}>Google Maps</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.secondaryButton}
-                    onPress={() =>
-                      openWazeDirections(current.coords).catch(() =>
-                        showAlert("Error", "Could not open Waze."),
-                      )
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel="Navigate with Waze"
-                  >
-                    <Ionicons name="car-sport-outline" size={16} color="#007AFF" />
-                    <Text style={styles.secondaryButtonText}>Waze</Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={[styles.cardActions, { marginTop: 8 }]}>
-                  <TouchableOpacity
-                    style={styles.secondaryButton}
-                    onPress={() =>
-                      router.push({
-                        pathname: "/admin/incident-detail",
-                        params: { id: current.incident.id },
-                      } as any)
-                    }
-                  >
-                    <Ionicons name="document-text-outline" size={16} color="#007AFF" />
-                    <Text style={styles.secondaryButtonText}>Open report</Text>
-                  </TouchableOpacity>
-                </View>
-              </>
+              // Turn-by-turn guidance is Google Maps' job.
+              <View style={styles.cardActions}>
+                <TouchableOpacity
+                  style={styles.primaryButton}
+                  onPress={() =>
+                    openGoogleMapsDirections(current.coords, tripFrom).catch(() =>
+                      showAlert("Error", "Could not open Google Maps."),
+                    )
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Navigate with Google Maps"
+                >
+                  <Ionicons name="navigate" size={16} color="#fff" />
+                  <Text style={styles.primaryButtonText}>Google Maps</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.secondaryButton}
+                  onPress={() =>
+                    router.push({
+                      pathname: "/admin/incident-detail",
+                      params: { id: current.incident.id },
+                    } as any)
+                  }
+                >
+                  <Ionicons name="document-text-outline" size={16} color="#007AFF" />
+                  <Text style={styles.secondaryButtonText}>Open report</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               <View style={styles.cardActions}>
                 <TouchableOpacity
