@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -74,9 +74,19 @@ function describeWeatherCode(code: number) {
 // is fetched again the next time Home is shown or checked.
 const WEATHER_MAX_AGE_MS = 30 * 60 * 1000;
 
+// False while the pre-built web page is being taken over, true after (and
+// always on phones). The web page is built on the day of the deploy, so the
+// date waits for it: it showed the build day until the app's code loaded, and
+// React threw the page away over the mismatch.
+const subscribeToNothing = () => () => {};
+const isClient = () => true;
+const isServer = () => false;
+
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
+  const showDate = useSyncExternalStore(subscribeToNothing, isClient, isServer);
+  const today = new Date();
   const router = useRouter();
   const { user, userRole } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
@@ -556,16 +566,25 @@ export default function HomeScreen() {
                 </View>
               </View>
               <View>
+                {/* A blank line until the date shows keeps the card's size. */}
                 <Text style={styles.dateDay}>
-                  <Text style={styles.dateMonth}>
-                    {new Date()
-                      .toLocaleDateString("en-US", { month: "short" })
-                      .toUpperCase()}{" "}
-                  </Text>
-                  {new Date().getDate()}
+                  {showDate ? (
+                    <>
+                      <Text style={styles.dateMonth}>
+                        {today
+                          .toLocaleDateString("en-US", { month: "short" })
+                          .toUpperCase()}{" "}
+                      </Text>
+                      {today.getDate()}
+                    </>
+                  ) : (
+                    " "
+                  )}
                 </Text>
                 <Text style={styles.dateWeekday}>
-                  {new Date().toLocaleDateString("en-US", { weekday: "long" })}
+                  {showDate
+                    ? today.toLocaleDateString("en-US", { weekday: "long" })
+                    : " "}
                 </Text>
               </View>
             </View>
